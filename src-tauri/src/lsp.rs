@@ -8,13 +8,73 @@ use std::{
   process::{Child, ChildStdin, Command, Stdio},
   sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Mutex,
+    Arc, LazyLock, Mutex,
   },
   thread,
+  time::Instant,
 };
 use tauri::ipc::Channel;
 
 const MAX_SERVERS: usize = 8;
+static TYPST_UPDATE_STARTED: LazyLock<Mutex<HashMap<u64, Instant>>> =
+  LazyLock::new(|| Mutex::new(HashMap::new()));
+static TYPST_REQUEST_STARTED: LazyLock<Mutex<HashMap<(u64, String), (&'static str, Instant)>>> =
+  LazyLock::new(|| Mutex::new(HashMap::new()));
+static TYPST_PREVIEW_STARTED: LazyLock<Mutex<HashMap<u64, Instant>>> =
+  LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn trace_typst_event(stage: &str, elapsed_ms: f64) {
+  if std::env::var_os("PAPYRI_TYPST_TRACE").is_some_and(|value| value == "1") {
+    eprintln!("PAPYRI_TYPST_TRACE {stage} {elapsed_ms:.3}");
+  }
+}
+
+fn message_method(message: &str) -> Option<String> {
+  serde_json::from_str::<serde_json::Value>(message)
+    .ok()?
+    .get("method")?
+    .as_str()
+    .map(str::to_owned)
+}
+
+fn message_id(message: &str) -> Option<String> {
+  let id = serde_json::from_str::<serde_json::Value>(message)
+    .ok()?
+    .get("id")?
+    .clone();
+  match id {
+    serde_json::Value::String(value) => Some(value),
+    serde_json::Value::Number(value) => Some(value.to_string()),
+    _ => None,
+  }
+}
+
+fn response_id(message: &str) -> Option<String> {
+  let response = serde_json::from_str::<serde_json::Value>(message).ok()?;
+  if response.get("method").is_some()
+    || !(response.get("result").is_some() || response.get("error").is_some())
+  {
+    return None;
+  }
+  message_id(message)
+}
+
+fn traced_request(message: &str) -> Option<(String, &'static str)> {
+  let request = serde_json::from_str::<serde_json::Value>(message).ok()?;
+  let stage = match request.get("method")?.as_str()? {
+    "initialize" => "lsp-initialize-response",
+    "workspace/executeCommand"
+      if request
+        .pointer("/params/command")
+        .and_then(|value| value.as_str())
+        == Some("tinymist.doStartPreview") =>
+    {
+      "preview-start-response"
+    }
+    _ => return None,
+  };
+  Some((message_id(message)?, stage))
+}
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", content = "value", rename_all = "lowercase")]
@@ -26,6 +86,7 @@ pub enum ServerEvent {
 struct Server {
   child: Child,
   stdin: Arc<Mutex<ChildStdin>>,
+  language: String,
 }
 
 impl Drop for Server {
@@ -86,6 +147,7 @@ pub fn lsp_start(
   if servers.len() >= MAX_SERVERS {
     return Err("Too many language servers are running".into());
   }
+  let process_spawn_started = Instant::now();
   let mut child = Command::new(executable)
     .args(args)
     .current_dir(directory)
@@ -94,6 +156,12 @@ pub fn lsp_start(
     .stderr(Stdio::null())
     .spawn()
     .map_err(|error| format!("Could not start {program}: {error}"))?;
+  if language == "typst" {
+    trace_typst_event(
+      "lsp-process-spawn",
+      process_spawn_started.elapsed().as_secs_f64() * 1000.0,
+    );
+  }
   let stdin = child
     .stdin
     .take()
@@ -102,12 +170,14 @@ pub fn lsp_start(
     .stdout
     .take()
     .ok_or("Language server output is unavailable")?;
+  let is_typst = language == "typst";
   let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
   servers.insert(
     id,
     Server {
       child,
       stdin: Arc::new(Mutex::new(stdin)),
+      language,
     },
   );
   thread::spawn(move || {
@@ -115,6 +185,38 @@ pub fn lsp_start(
     let reason = loop {
       match lsp_protocol::read_message(&mut reader) {
         Ok(Some(message)) => {
+          let method = message_method(&message);
+          if is_typst {
+            if let Some(request_id) = response_id(&message) {
+              if let Ok(mut requests) = TYPST_REQUEST_STARTED.lock() {
+                if let Some((stage, started)) = requests.remove(&(id, request_id)) {
+                  trace_typst_event(stage, started.elapsed().as_secs_f64() * 1000.0);
+                }
+              }
+            }
+            let stage = match method.as_deref() {
+              Some("tinymist/compileStatus") => Some("tinymist-preview-compile-status"),
+              Some("tinymist/devEvent") => Some("tinymist-preview-dev-event"),
+              _ => None,
+            };
+            if let Some(stage) = stage {
+              if let Ok(mut previews) = TYPST_PREVIEW_STARTED.lock() {
+                if let Some(started) = previews.remove(&id) {
+                  trace_typst_event(stage, started.elapsed().as_secs_f64() * 1000.0);
+                }
+              }
+            }
+          }
+          if is_typst && method.as_deref() == Some("textDocument/publishDiagnostics") {
+            if let Ok(mut updates) = TYPST_UPDATE_STARTED.lock() {
+              if let Some(started) = updates.remove(&id) {
+                trace_typst_event(
+                  "tinymist-diagnostics",
+                  started.elapsed().as_secs_f64() * 1000.0,
+                );
+              }
+            }
+          }
           if events.send(ServerEvent::Message(message)).is_err() {
             break "Editor disconnected".to_string();
           }
@@ -134,24 +236,77 @@ pub async fn lsp_send(
   id: u64,
   message: String,
 ) -> Result<(), String> {
-  let stdin = {
+  let (stdin, language) = {
     let servers = state
       .servers
       .lock()
       .map_err(|_| "Language server state is unavailable")?;
-    Arc::clone(
-      &servers
-        .get(&id)
-        .ok_or("Language server is not running")?
-        .stdin,
-    )
+    let server = servers.get(&id).ok_or("Language server is not running")?;
+    (Arc::clone(&server.stdin), server.language.clone())
   };
   tauri::async_runtime::spawn_blocking(move || {
     let mut stdin = stdin
       .lock()
       .map_err(|_| "Language server input is unavailable")?;
-    lsp_protocol::write_message(&mut *stdin, &message)
-      .map_err(|error| format!("Could not send language server message: {error}"))
+    let typst_method = if language == "typst" {
+      message_method(&message)
+    } else {
+      None
+    };
+    let typst_request = match typst_method.as_deref() {
+      Some("textDocument/didOpen") => Some("typst-didOpen"),
+      Some("textDocument/didChange") => Some("typst-didChange"),
+      _ => None,
+    };
+    let preview_request = if language == "typst" {
+      traced_request(&message)
+    } else {
+      None
+    };
+    let request_started = typst_request.map(|_| Instant::now());
+    let preview_started = preview_request.as_ref().map(|_| Instant::now());
+    if typst_request.is_some() {
+      if let Ok(mut updates) = TYPST_UPDATE_STARTED.lock() {
+        updates.insert(id, request_started.expect("Typst request timestamp"));
+      }
+    }
+    if let (Some((request_id, stage)), Some(started)) = (&preview_request, preview_started) {
+      if let Ok(mut requests) = TYPST_REQUEST_STARTED.lock() {
+        requests.insert((id, request_id.clone()), (*stage, started));
+      }
+      if *stage == "preview-start-response" {
+        if let Ok(mut previews) = TYPST_PREVIEW_STARTED.lock() {
+          previews.insert(id, started);
+        }
+      }
+    }
+    if let Err(error) = lsp_protocol::write_message(&mut *stdin, &message) {
+      if typst_request.is_some() {
+        if let Ok(mut updates) = TYPST_UPDATE_STARTED.lock() {
+          updates.remove(&id);
+        }
+      }
+      if let Some((request_id, _)) = preview_request {
+        if let Ok(mut requests) = TYPST_REQUEST_STARTED.lock() {
+          requests.remove(&(id, request_id));
+        }
+        if let Ok(mut previews) = TYPST_PREVIEW_STARTED.lock() {
+          previews.remove(&id);
+        }
+      }
+      return Err(format!("Could not send language server message: {error}"));
+    }
+    if let Some(stage) = typst_request {
+      trace_typst_event(
+        stage,
+        request_started
+          .expect("Typst change timestamp")
+          .elapsed()
+          .as_secs_f64()
+          * 1000.0,
+      );
+    }
+    Ok(())
   })
   .await
   .map_err(|error| format!("Language server input task failed: {error}"))?
@@ -164,6 +319,15 @@ pub fn lsp_stop(state: tauri::State<'_, ServerState>, id: u64) -> Result<(), Str
     .lock()
     .map_err(|_| "Language server state is unavailable")?
     .remove(&id);
+  if let Ok(mut updates) = TYPST_UPDATE_STARTED.lock() {
+    updates.remove(&id);
+  }
+  if let Ok(mut requests) = TYPST_REQUEST_STARTED.lock() {
+    requests.retain(|(server_id, _), _| *server_id != id);
+  }
+  if let Ok(mut previews) = TYPST_PREVIEW_STARTED.lock() {
+    previews.remove(&id);
+  }
   drop(server);
   Ok(())
 }
@@ -171,6 +335,47 @@ pub fn lsp_stop(state: tauri::State<'_, ServerState>, id: u64) -> Result<(), Str
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn extracts_language_server_message_methods_for_tracing() {
+    assert_eq!(
+      message_method(r#"{"jsonrpc":"2.0","method":"textDocument/didChange"}"#),
+      Some("textDocument/didChange".into())
+    );
+    assert_eq!(
+      message_method(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+      None
+    );
+    assert_eq!(message_method("not json"), None);
+  }
+
+  #[test]
+  fn times_typst_initialization_and_preview_start_responses() {
+    assert_eq!(
+      traced_request(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#),
+      Some(("1".into(), "lsp-initialize-response"))
+    );
+    assert_eq!(
+      traced_request(
+        r#"{"jsonrpc":"2.0","id":"preview-1","method":"workspace/executeCommand","params":{"command":"tinymist.doStartPreview"}}"#
+      ),
+      Some(("preview-1".into(), "preview-start-response"))
+    );
+    assert_eq!(
+      response_id(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+      Some("1".into())
+    );
+    assert_eq!(
+      response_id(r#"{"jsonrpc":"2.0","id":1,"method":"workspace/configuration"}"#),
+      None
+    );
+    assert_eq!(
+      traced_request(
+        r#"{"jsonrpc":"2.0","id":2,"method":"workspace/executeCommand","params":{"command":"tinymist.scrollPreview"}}"#
+      ),
+      None
+    );
+  }
+
   #[test]
   fn only_supported_servers_can_be_started() {
     assert_eq!(

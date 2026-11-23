@@ -93,6 +93,23 @@ describe('workspace navigation and live updates', () => {
     expect(workspace.activeTab?.text).toBe('= Hello');
     expect(workspace.activeTab?.bytes).toBeUndefined();
   });
+  it('stores the complete compiler stamp when opening source-only Typst', async () => {
+    const { source, files } = memorySource();
+    files.set('/paper.typ', { text: '= Hello', stamp: '1' });
+    source.readSource = async (path) => ({ ...files.get(path)! });
+    source.stamp = async () => '1|/usr/bin/typst';
+    let compiledReads = 0;
+    source.read = async (path) => {
+      compiledReads++;
+      return { ...files.get(path)! };
+    };
+    const workspace = new Workspace();
+    workspace.changeSource(source);
+    await workspace.openSource('/paper.typ');
+    await workspace.refresh();
+    expect(workspace.activeTab?.stamp).toBe('1|/usr/bin/typst');
+    expect(compiledReads).toBe(0);
+  });
   it('keeps recently opened files in order and clears them when the source changes', async () => {
     const workspace = new Workspace();
     workspace.changeSource(memorySource().source);

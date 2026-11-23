@@ -618,6 +618,22 @@
       onpdfscale?.(data.value);
       return;
     }
+    if (
+      data.type === 'pdf-trace' &&
+      tab.bytes &&
+      [
+        'pdf-data-received',
+        'pdf-runtime-ready',
+        'pdf-request-sent',
+        'pdf-worker-created',
+        'pdf-document-loaded',
+        'pdf-pages-initialized',
+        'pdf-first-page-rendered',
+      ].includes(data.stage)
+    ) {
+      traceStartup(data.stage);
+      return;
+    }
     if (data.type === 'pdf-request' && tab.bytes && allowsMessages) {
       const bytes = tab.bytes.slice();
       frame?.contentWindow?.postMessage({ type: 'pdf-data', bytes }, '*', [bytes.buffer]);

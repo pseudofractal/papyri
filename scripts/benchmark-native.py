@@ -52,6 +52,11 @@ def measure(binary, document, timeout, profile, target=None):
                     parts = line.decode(errors="replace").split()
                     if len(parts) == 3 and parts[0] == "PAPYRI_STARTUP":
                         markers[parts[1]] = {"launchMs": observed, "navigationMs": float(parts[2])}
+                    elif len(parts) == 3 and parts[0] == "PAPYRI_TYPST_TRACE":
+                        markers[f"trace-{parts[1]}"] = {
+                            "launchMs": observed,
+                            "durationMs": float(parts[2]),
+                        }
                     elif len(parts) == 2 and parts[0] == "PAPYRI_NATIVE":
                         markers[f"native-{parts[1]}"] = {"launchMs": observed}
     finally:
@@ -96,6 +101,8 @@ def main():
         if "navigationMs" in stage_samples[0]:
             summary[stage]["navigationMedianMs"] = round(statistics.median(sample["navigationMs"] for sample in stage_samples))
             summary[stage]["preNavigationEstimateMedianMs"] = round(statistics.median(sample["launchMs"] - sample["navigationMs"] for sample in stage_samples))
+        if "durationMs" in stage_samples[0]:
+            summary[stage]["durationMedianMs"] = round(statistics.median(sample["durationMs"] for sample in stage_samples))
     print(json.dumps({"binary": binary, "document": document, "samples": args.samples, "summary": summary, "markers": results}, indent=2))
 
 

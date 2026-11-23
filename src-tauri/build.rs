@@ -8,6 +8,7 @@ fn main() {
       "platform_capabilities",
       "declarative_preferences",
       "startup_trace",
+      "typst_trace",
       "list_directory",
       "create_entry",
       "rename_file",

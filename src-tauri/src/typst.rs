@@ -22,6 +22,15 @@ static COMPILER: Mutex<()> = Mutex::new(());
 static DEPENDENCIES: LazyLock<Mutex<HashMap<PathBuf, Vec<PathBuf>>>> =
   LazyLock::new(|| Mutex::new(HashMap::new()));
 
+fn trace_typst_duration(stage: &str, started: Instant) {
+  if std::env::var_os("PAPYRI_TYPST_TRACE").is_some_and(|value| value == "1") {
+    eprintln!(
+      "PAPYRI_TYPST_TRACE {stage} {:.3}",
+      started.elapsed().as_secs_f64() * 1000.0
+    );
+  }
+}
+
 pub fn is_typst(path: &str) -> bool {
   Path::new(path)
     .extension()
@@ -116,6 +125,7 @@ pub(crate) fn wait_with_timeout(
 }
 
 pub fn compile(path: String, configured_path: String) -> Result<Vec<u8>, String> {
+  let started = Instant::now();
   // Acquire the compiler lock before replacing the log so a rejected concurrent
   // compile leaves the active compile's log intact.
   let compiler = COMPILER
@@ -130,6 +140,15 @@ pub fn compile(path: String, configured_path: String) -> Result<Vec<u8>, String>
       Err(error) => CompileOutcome::Failed(error.clone()),
     },
   );
+  trace_typst_duration(
+    if result.is_ok() {
+      "compile-success"
+    } else {
+      "compile-failure"
+    },
+    started,
+  );
+  trace_typst_duration("compile-total", started);
   result
 }
 
@@ -184,6 +203,7 @@ fn compile_impl(
     .stderr(Stdio::piped())
     .spawn()
     .map_err(|error| format!("Cannot start Typst: {error}"))?;
+  let process_started = Instant::now();
   let stdout = child.stdout.take().ok_or("Typst output pipe unavailable")?;
   let stderr = child
     .stderr
@@ -202,6 +222,7 @@ fn compile_impl(
   let diagnostics = diagnostics
     .join()
     .map_err(|_| "Typst diagnostic thread failed")??;
+  trace_typst_duration("compiler-process", process_started);
   let Some(status) = status? else {
     return Err("Typst compilation exceeded 30 seconds. Last preview retained.".into());
   };

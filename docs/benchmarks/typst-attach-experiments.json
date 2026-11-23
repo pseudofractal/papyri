@@ -1,0 +1,28 @@
+{
+  "document": "acoustic_newtonian_noise_seminar.typ",
+  "status": "rejected_prototype_unsaved_overlay_was_not_rendered",
+  "measure": "attachment request to first compositor capture showing the first live Typst page",
+  "units": "milliseconds",
+  "method": "Prototype-only measurements. The overlay text matched the saved file in all timed runs. Capture times bound first visibility between the last blank capture and the first capture with rendered page content. The groups were not interleaved and used slightly different capture cadence.",
+  "baseline": [
+    { "last_blank": 546, "first_page": 670 },
+    { "last_blank": 453, "first_page": 562 },
+    { "last_blank": 634, "first_page": 742 },
+    { "last_blank": 579, "first_page": 689 },
+    { "last_blank": 573, "first_page": 704 }
+  ],
+  "prototype": [
+    { "last_blank": 400.8, "first_page": 535.3 },
+    { "last_blank": 390.1, "first_page": 522.0 },
+    { "last_blank": 406.0, "first_page": 539.1 },
+    { "last_blank": 440.3, "first_page": 575.9 },
+    { "last_blank": 442.6, "first_page": 572.0 }
+  ],
+  "correctness_check": {
+    "in_memory_title_changed": true,
+    "unsaved_title_visible_in_captures": false,
+    "saved_title_visible_capture_requested_after_ms": 2612.5,
+    "prototype_reverted": true,
+    "source_file_modified": false
+  }
+}

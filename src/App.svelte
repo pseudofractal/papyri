@@ -106,7 +106,7 @@
     startupRecentProject,
     type RecentFolder,
   } from './lib/recent';
-  import { traceStartup } from './lib/startup-trace';
+  import { traceStartup, traceStartupEvent } from './lib/startup-trace';
   import {
     basename,
     dirname,
@@ -363,8 +363,10 @@
   let typstPreviewError = $state('');
   async function loadTypstPreview() {
     if (TypstLivePreview) return;
+    traceStartupEvent('typst-preview-module-load-start');
     try {
       TypstLivePreview = (await import('./components/TypstLivePreview.svelte')).default;
+      traceStartupEvent('typst-preview-module-load-ready');
       typstPreviewError = '';
     } catch (error) {
       typstPreviewError = `Live preview unavailable: ${String(error)}`;
@@ -408,7 +410,7 @@
   let sidePanel = $state<{ setNote: (value: string) => void }>();
   let settingsPanel = $state<{ showTab: (tab: ControlSettingsTab) => void }>();
   let typstPreview = $state<{
-    updateDocument: (path: string, text: string) => void;
+    updateDocument: (path: string, text: string, debounceMs?: number) => void;
     reveal: (path: string, line: number, character: number) => boolean;
     zoomBy: (action: 'in' | 'out') => void;
     fit: () => void;
@@ -2801,7 +2803,14 @@
       const { next, additions } = resolveTypstUpdate(current, documents, dirtyDraft);
       for (const path of additions) dropCleanEditorDraft(path);
       if (additions.length > 0) current.paths = [...current.paths, ...additions];
-      for (const [path, text] of next) typstPreview?.updateDocument(path, text);
+      // Neovim already debounces edits before sending this control update.
+      for (const [path, text] of next) typstPreview?.updateDocument(path, text, 0);
+      if ((window as Window & { __PAPYRI_TYPST_TRACE__?: boolean }).__PAPYRI_TYPST_TRACE__) {
+        void invokeHost('typst_trace', {
+          stage: 'control-overlay-forwarded',
+          elapsedMs: performance.now(),
+        }).catch((error: unknown) => console.error('Typst trace failed:', error));
+      }
       typstAttachmentDocuments = mergeTypstDocuments(typstAttachmentDocuments, next);
     }
     current.revision = revision;

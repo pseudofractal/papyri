@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-typst-trace"
+description = "Enables the typst_trace command without any pre-configured scope."
+commands.allow = ["typst_trace"]
+
+[[permission]]
+identifier = "deny-typst-trace"
+description = "Denies the typst_trace command without any pre-configured scope."
+commands.deny = ["typst_trace"]

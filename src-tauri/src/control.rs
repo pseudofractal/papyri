@@ -476,12 +476,22 @@ fn handle_connection(app: AppHandle, stream: Connection) {
         break;
       }
       _ => {
+        let trace_typst = std::env::var_os("PAPYRI_TYPST_TRACE").is_some_and(|value| value == "1")
+          && matches!(request.method.as_str(), "preview.attach" | "preview.update");
+        let request_started = Instant::now();
         let reply = dispatch(
           &app,
           &request.method,
           request.params,
           request_timeout(request.timeout_ms),
         );
+        if trace_typst {
+          eprintln!(
+            "PAPYRI_TYPST_TRACE control-{} {:.3}",
+            request.method,
+            request_started.elapsed().as_secs_f64() * 1000.0
+          );
+        }
         let _ = sender.send(response_line(request.id, reply));
       }
     }

@@ -22,6 +22,7 @@ import './link-preview.css';
 
 interface Payload {
   channel: string;
+  trace: boolean;
   path: string;
   scroll: number;
   theme: Preferences['theme'];
@@ -33,6 +34,10 @@ interface Payload {
 const payload: Payload = JSON.parse(document.getElementById('payload')!.textContent!);
 const send = (data: Record<string, unknown>) =>
   parent.postMessage({ ...data, channel: payload.channel }, '*');
+const trace = (stage: string) => {
+  if (payload.trace) send({ type: 'pdf-trace', stage });
+};
+trace('pdf-runtime-ready');
 const container = document.getElementById('viewer-container') as HTMLDivElement;
 const domInspector = createDomInspector(document.body);
 const pageInput = document.getElementById('page-number') as HTMLInputElement;
@@ -191,6 +196,7 @@ async function outline(pdf: PDFDocumentProxy) {
 }
 eventBus.on('pagesinit', () => {
   loaded = true;
+  trace('pdf-pages-initialized');
   send({ type: 'pdf-page', page: viewer.currentPageNumber, total: viewer.pagesCount });
   presentation();
   container.scrollTop = payload.scroll;
@@ -203,6 +209,7 @@ let firstPageRendered = false;
 eventBus.on('pagerendered', ({ error }: { error?: unknown }) => {
   if (!error && !firstPageRendered) {
     firstPageRendered = true;
+    trace('pdf-first-page-rendered');
     send({ type: 'pdf-rendered' });
     notifyScrollPosition();
   }
@@ -392,8 +399,10 @@ window.addEventListener('message', (event) => {
 });
 async function openPdf(bytes: Uint8Array) {
   try {
+    trace('pdf-data-received');
     const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
     const worker = new Worker(workerUrl);
+    trace('pdf-worker-created');
     worker.addEventListener('error', (event) =>
       send({
         type: 'pdf-error',
@@ -420,6 +429,7 @@ async function openPdf(bytes: Uint8Array) {
       send({ type: 'ready' });
     };
     const pdf = await task.promise;
+    trace('pdf-document-loaded');
     send({ type: 'pdf-password-required', required: false });
     URL.revokeObjectURL(workerUrl);
     pageInput.max = String(pdf.numPages);
@@ -432,4 +442,5 @@ async function openPdf(bytes: Uint8Array) {
   }
 }
 presentation();
+trace('pdf-request-sent');
 send({ type: 'pdf-request' });

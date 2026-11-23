@@ -57,6 +57,7 @@ pub fn run() {
       commands::platform_capabilities,
       commands::declarative_preferences,
       commands::startup_trace,
+      commands::typst_trace,
       commands::list_directory,
       commands::create_entry,
       commands::rename_file,

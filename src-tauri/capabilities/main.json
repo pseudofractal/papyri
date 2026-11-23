@@ -8,6 +8,7 @@
     "allow-platform-capabilities",
     "allow-declarative-preferences",
     "allow-startup-trace",
+    "allow-typst-trace",
     "allow-list-directory",
     "allow-create-entry",
     "allow-rename-file",

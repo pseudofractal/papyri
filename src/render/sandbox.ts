@@ -134,6 +134,8 @@ export async function buildPdfFrame(
   const nonce = frameNonce();
   const data = JSON.stringify({
     channel,
+    trace:
+      (window as Window & { __PAPYRI_STARTUP_TRACE__?: boolean }).__PAPYRI_STARTUP_TRACE__ === true,
     path,
     scroll,
     theme: prefs.theme,

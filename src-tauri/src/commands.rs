@@ -58,7 +58,8 @@ pub fn declarative_preferences(app: tauri::AppHandle) -> Result<Option<serde_jso
 }
 #[tauri::command]
 pub fn startup_trace(stage: String, navigation_ms: f64) {
-  if std::env::var_os("PAPYRI_STARTUP_TRACE").is_some_and(|value| value == "1")
+  if (std::env::var_os("PAPYRI_STARTUP_TRACE").is_some_and(|value| value == "1")
+    || std::env::var_os("PAPYRI_TYPST_TRACE").is_some_and(|value| value == "1"))
     && matches!(
       stage.as_str(),
       "shell"
@@ -70,13 +71,59 @@ pub fn startup_trace(stage: String, navigation_ms: f64) {
         | "renderer-ready"
         | "assets-ready"
         | "frame-built"
+        | "pdf-runtime-ready"
+        | "pdf-request-sent"
+        | "pdf-data-received"
+        | "pdf-worker-created"
+        | "pdf-document-loaded"
+        | "pdf-pages-initialized"
+        | "pdf-first-page-rendered"
         | "document"
         | "pdf-page"
+        | "typst-preview-module-load-start"
+        | "typst-preview-module-load-ready"
+        | "typst-lsp-connect-start"
+        | "typst-lsp-connected"
+        | "typst-lsp-initialize-start"
+        | "typst-lsp-initialized"
+        | "typst-preview-start-request"
+        | "typst-preview-start-response"
+        | "typst-preview-url-ready"
+        | "typst-preview-frame-loaded"
+        | "typst-refresh-stamp-mismatch"
+        | "typst-refresh-retry"
     )
     && navigation_ms.is_finite()
     && navigation_ms >= 0.0
   {
     eprintln!("PAPYRI_STARTUP {stage} {navigation_ms:.3}");
+  }
+}
+
+#[tauri::command]
+pub fn typst_trace(stage: String, elapsed_ms: f64) {
+  if std::env::var_os("PAPYRI_TYPST_TRACE").is_some_and(|value| value == "1")
+    && matches!(
+      stage.as_str(),
+      "control-overlay-forwarded"
+        | "typst-didOpen"
+        | "typst-didChange"
+        | "tinymist-diagnostics"
+        | "compile-success"
+        | "compile-failure"
+        | "overlay-received"
+        | "overlay-debounce"
+        | "overlay-dispatch"
+        | "lsp-connected"
+        | "lsp-initialized"
+        | "tinymist-preview-started"
+        | "preview-url-ready"
+        | "preview-frame-load"
+    )
+    && elapsed_ms.is_finite()
+    && elapsed_ms >= 0.0
+  {
+    eprintln!("PAPYRI_TYPST_TRACE {stage} {elapsed_ms:.3}");
   }
 }
 #[tauri::command]

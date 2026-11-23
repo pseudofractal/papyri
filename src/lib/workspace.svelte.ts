@@ -1,6 +1,7 @@
 import type { FileData, Source } from './types';
 import { isDocument, isLatex, isTypst, normalize } from './paths';
 import { listDirectory } from './directories';
+import { traceStartupEvent } from './startup-trace';
 export interface AnchorTarget {
   id: string;
   request: number;
@@ -108,11 +109,21 @@ export class Workspace {
     this.busy = true;
     this.openingPath = path;
     try {
-      const file =
+      let file =
         sourceOnly && source.readSource
           ? await source.readSource(path)
           : await this.readFile(source, path);
       if (request !== this.navigation || source !== this.source) return;
+      if (sourceOnly && source.stamp && (isTypst(path) || isLatex(path))) {
+        const currentStamp = await source.stamp(path);
+        if (request !== this.navigation || source !== this.source) return;
+        if (currentStamp.split('|', 1)[0] !== file.stamp) {
+          throw new Error(
+            'Document changed while it was opening. Reopen it to load the latest source.',
+          );
+        }
+        file = { ...file, stamp: currentStamp };
+      }
       const loaded = this.tabs.find((tab) => tab.path === path);
       if (!loaded) {
         this.tabs.push({
@@ -258,9 +269,14 @@ export class Workspace {
       const tab = this.tabs.find((tab) => tab.path === path);
       if (!tab) continue;
       try {
-        if (!tab.retryCompilation && source.stamp && (await source.stamp(path)) === tab.stamp) {
-          tab.error = describeCompilationFailure(tab.compilationError, !!tab.bytes);
-          continue;
+        if (tab.retryCompilation && isTypst(path)) {
+          traceStartupEvent('typst-refresh-retry');
+        } else if (!tab.retryCompilation && source.stamp) {
+          if ((await source.stamp(path)) === tab.stamp) {
+            tab.error = describeCompilationFailure(tab.compilationError, !!tab.bytes);
+            continue;
+          }
+          if (isTypst(path)) traceStartupEvent('typst-refresh-stamp-mismatch');
         }
         const file = await this.readFile(source, path);
         if (source !== this.source || !this.tabs.includes(tab)) continue;

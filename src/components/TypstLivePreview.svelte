@@ -3,6 +3,8 @@
   import type { LSPClient } from '@codemirror/lsp-client';
   import { connectEditorLanguageServer, fileUri, type LspDiagnostic } from '../lib/editor-lsp';
   import { dirname, displayPathMessage } from '../lib/paths';
+  import { invokeHost } from '../lib/native';
+  import { traceStartupEvent } from '../lib/startup-trace';
   import { previewLocation, previewPort, type PreviewLocation } from '../lib/typst-live-preview';
   import { buildFailureFromLspDiagnostics } from '../lib/build-diagnostics';
   import { Minus, Plus, Maximize2 } from '@lucide/svelte';
@@ -31,9 +33,12 @@
   let viewport = $state<HTMLDivElement>();
   let frame = $state<HTMLIFrameElement>();
   let frameRevision = $state(0);
+  let previewUrlReadyAt = 0;
+  let previewFrameLoadRecorded = false;
   let zoom = $state(100);
   const minZoom = 10;
   const maxZoom = 1000;
+  const defaultUpdateDebounceMs = 80;
 
   function zoomPreview(action: 'in' | 'out') {
     if (url)
@@ -50,6 +55,13 @@
     zoom = Math.round(event.data.ratio * 100);
   }
 
+  function previewFrameLoaded() {
+    if (previewFrameLoadRecorded) return;
+    previewFrameLoadRecorded = true;
+    trace('preview-frame-load', previewUrlReadyAt);
+    traceStartupEvent('typst-preview-frame-loaded');
+  }
+
   function fitWidth() {
     zoom = 100;
     if (viewport) viewport.scrollLeft = 0;
@@ -57,16 +69,29 @@
   }
   let syncTimer: ReturnType<typeof setTimeout> | undefined;
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastOverlayReceivedAt = 0;
   const documents = new Map<
     string,
     { text: string; version: number; opened: boolean; dirty: boolean }
   >();
   const taskId = `papyri-${crypto.randomUUID()}`;
 
+  function trace(stage: string, startedAt?: number) {
+    if ((window as Window & { __PAPYRI_TYPST_TRACE__?: boolean }).__PAPYRI_TYPST_TRACE__) {
+      const elapsedMs = startedAt === undefined ? performance.now() : performance.now() - startedAt;
+      void invokeHost('typst_trace', { stage, elapsedMs }).catch((error: unknown) =>
+        console.error('Typst trace failed:', error),
+      );
+    }
+  }
+
   function flush() {
     if (!client || !ready || disposed) return;
+    const flushStartedAt = performance.now();
+    let changedDocuments = 0;
     for (const [documentPath, document] of documents) {
       if (!document.dirty) continue;
+      changedDocuments++;
       document.version++;
       if (document.opened) {
         client.notification('textDocument/didChange', {
@@ -86,10 +111,18 @@
       }
       document.dirty = false;
     }
+    if (changedDocuments > 0) {
+      trace('overlay-debounce', lastOverlayReceivedAt);
+      trace('overlay-dispatch', flushStartedAt);
+    }
   }
 
   /** Send the latest unsaved version without writing it to disk. */
-  export function updateDocument(documentPath: string, text: string) {
+  export function updateDocument(
+    documentPath: string,
+    text: string,
+    debounceMs = defaultUpdateDebounceMs,
+  ) {
     const current = documents.get(documentPath);
     if (current?.text === text) return;
     documents.set(documentPath, {
@@ -98,8 +131,10 @@
       opened: current?.opened ?? false,
       dirty: true,
     });
+    lastOverlayReceivedAt = performance.now();
+    trace('overlay-received');
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(flush, 80);
+    syncTimer = setTimeout(flush, debounceMs);
   }
 
   /** Fit the rendered preview to the available width. */
@@ -136,6 +171,8 @@
     for (const document of getDocuments()) updateDocument(document.path, document.text);
     void (async () => {
       try {
+        traceStartupEvent('typst-lsp-connect-start');
+        const connectStartedAt = performance.now();
         const connection = await connectEditorLanguageServer(
           'typst',
           dirname(path),
@@ -156,25 +193,37 @@
           },
         );
         close = connection.close;
+        trace('lsp-connected', connectStartedAt);
+        traceStartupEvent('typst-lsp-connected');
         if (disposed) {
           await close();
           return;
         }
         client = connection.client;
+        traceStartupEvent('typst-lsp-initialize-start');
         await client.initializing;
         if (disposed) return;
+        trace('lsp-initialized', connectStartedAt);
+        traceStartupEvent('typst-lsp-initialized');
         ready = true;
         flush();
+        const previewStartedAt = performance.now();
+        traceStartupEvent('typst-preview-start-request');
         const result = await client.request<unknown, unknown>('workspace/executeCommand', {
           command: 'tinymist.doStartPreview',
           arguments: [['--task-id', taskId, '--data-plane-host', '127.0.0.1:0', '--no-open', path]],
         });
         if (disposed) return;
+        trace('tinymist-preview-started', previewStartedAt);
+        traceStartupEvent('typst-preview-start-response');
         // Opening included files before the preview task exists may not invalidate
         // its initial compilation. Resend the overlays once the task is running.
         for (const document of documents.values()) document.dirty = true;
         flush();
         url = `http://127.0.0.1:${previewPort(result)}/`;
+        previewUrlReadyAt = performance.now();
+        trace('preview-url-ready');
+        traceStartupEvent('typst-preview-url-ready');
         status = '';
       } catch (error) {
         if (!disposed) status = `Live preview unavailable: ${String(error)}`;
@@ -228,6 +277,7 @@
           bind:this={frame}
           title="Live Typst preview"
           src={url}
+          onload={previewFrameLoaded}
           sandbox="allow-scripts allow-same-origin"
           referrerpolicy="no-referrer"
         ></iframe>{/key}
