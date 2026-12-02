@@ -113,21 +113,21 @@ updates are tracked through `nvim-plugin`.
 :Papyri close
 ```
 
-Opening a saved Markdown or Typst buffer inside a project auto-attaches it by
-default. `:Papyri open` is the manual fallback after `:Papyri detach`, or when
-`auto_attach = false`.
+Start Papyri separately, then use `:Papyri open` to attach a saved Markdown or
+Typst buffer. Set `auto_attach = true` to attach on buffer entry and
+`launch = true` to allow the plugin to start Papyri when it is not running.
 
 ## How it works
 
-- Entering a saved Markdown or Typst buffer inside the project root attaches it
-  to the single Papyri companion tab.
+- `:Papyri open` attaches a saved Markdown or Typst buffer to the single Papyri
+  companion tab. With `auto_attach = true`, entering a buffer attaches it too.
 - For Typst, the plugin resolves the main document (`typst.toml` entrypoint,
   sibling `main.typ`, project root, or `typst_root`), opens that root, and
   streams modified `.typ` buffers as overlays and registers newly opened chapters
   for reveal. Switching between chapters
   in the same project keeps one preview.
-- If Papyri is not running, the first attach launches it with decorationless
-  mode on and waits up to `launch_timeout` for its control socket.
+- With `launch = true`, an attach can launch Papyri with decorationless mode on
+  and waits up to `launch_timeout` for its control socket.
 - Unsaved buffer text is streamed to Papyri as a preview-only overlay. It never
   touches disk and never opens Papyri's own editor.
 - Moving the cursor reveals the matching block in the preview. Insert mode
@@ -144,16 +144,21 @@ default. `:Papyri open` is the manual fallback after `:Papyri detach`, or when
 - A five-second heartbeat keeps the attachment alive. Papyri drops the overlay
   after fifteen seconds without one, so a crashed Neovim does not leave stale
   text or lock the in-app editor.
+- If Papyri closes, the plugin pauses background updates and reconnects quietly.
+  Use `:Papyri open` in another buffer while offline to change the pending
+  selection. When Papyri returns, it opens the latest selection with the
+  current buffer text if ownership is still available. Use `:Papyri detach` or `:Papyri close`
+  to cancel a pending attachment or restoration.
 
 ## Configuration
 
 ```lua
 require('papyri').setup({
-  auto_attach = true,
+  auto_attach = false,
   follow = true,
   follow_insert = false,
   debounce_ms = 120,
-  launch = true,
+  launch = false,
   launch_timeout = 15000,
   decorationless = true, -- hide Papyri chrome when connecting
   takeover = 'prompt', -- prompt | always | never
@@ -174,7 +179,7 @@ require('papyri').setup({
 ```
 
 `root_markers` uses `vim.fs.root`; a buffer outside the detected root is not
-auto-attached. Set `auto_attach = false` to require `:Papyri open`.
+auto-attached. The default requires `:Papyri open`.
 `:Papyri detach` suppresses auto-attach for that document (or Typst project
 root) until `:Papyri open`.
 `decorationless = true` also applies when connecting to an already-running
@@ -223,7 +228,7 @@ Use `:Papyri <subcommand>`.
 | `:Papyri decorationless [on/off]`    | Toggle decoration-less mode.                                    |
 | `:Papyri live [on/off]`              | Toggle the Typst live pane.                                     |
 | `:Papyri takeover`                   | Force an attachment takeover for the current buffer.            |
-| `:Papyri start`                      | Connect or launch Papyri without opening a document.            |
+| `:Papyri start`                      | Connect, or launch if enabled, without opening a document.      |
 | `:Papyri refresh`                    | Ask Papyri to refresh the active document.                      |
 | `:Papyri status`                     | Show connection and attachment state.                           |
 | `:Papyri focus`                      | Raise the Papyri window.                                        |
@@ -269,7 +274,8 @@ Markdown fallback, clean and multi-file Typst attachments, chapter/root
 deletion, preview jumps with UTF-16 columns, scroll mirroring, focus commands,
 command forwarding, socket reconnects, lease heartbeats, close semantics,
 viewport validation, write-triggered updates, failed-update retries, oversized
-Typst warnings, visual search, and empty pickers.
+Typst warnings, visual search, and empty pickers. Delayed replies exercise
+cancellation, queued root selection, and updates across attachment changes.
 
 `editors/nvim/tests/run.sh` runs only the integration suite.
 

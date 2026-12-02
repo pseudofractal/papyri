@@ -57,7 +57,7 @@ function M.check()
     return
   end
   if not vim.uv.fs_stat(socket_path) then
-    vim.health.warn('No control socket at ' .. socket_path .. '; it will be created on launch.')
+    vim.health.warn('No control socket at ' .. socket_path .. '; start Papyri to connect.')
   else
     local state, failure = probe(socket_path)
     if state then
@@ -82,7 +82,7 @@ function M.check()
   if papyri.client and papyri.client.connected then
     vim.health.ok('This Neovim session is connected')
   else
-    vim.health.info('Not connected yet; the first attach connects or launches Papyri.')
+    vim.health.info('Not connected yet; an attach will connect to Papyri.')
   end
 
   lsp_status('tinymist')

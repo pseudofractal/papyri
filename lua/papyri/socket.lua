@@ -117,7 +117,9 @@ function Socket:finish_connect(pipe, err)
   self.buffer = ''
   pipe:read_start(function(read_error, chunk)
     vim.schedule(function()
-      self:read(read_error, chunk)
+      if self.pipe == pipe then
+        self:read(read_error, chunk)
+      end
     end)
   end)
   self:release_waiters(nil)
@@ -251,7 +253,7 @@ function Socket:request(method, params, callback, timeout_ms)
       return
     end
     self.pending[id] = nil
-    callback('Papyri did not respond to `' .. method .. '` in time.')
+    callback('Papyri did not respond to `' .. method .. '` in time.', nil, { code = 'timeout' })
   end)
   self.pending[id] = { callback = callback, timer = timeout, method = method }
   local written, write_error = self.pipe:write(line .. '\n')
@@ -319,10 +321,10 @@ function Socket:disconnect(reason)
       end
     end)
   end
-  self:fail_pending(reason or 'Papyri disconnected.')
   if self.on_disconnect then
     self.on_disconnect(reason)
   end
+  self:fail_pending(reason or 'Papyri disconnected.')
   if self.reconnect and not self.closed then
     self:schedule_reconnect()
   end

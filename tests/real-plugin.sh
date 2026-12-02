@@ -25,6 +25,7 @@ fi
 
 plugin_root=$(cd "$(dirname "$0")/.." && pwd)
 workdir=$(mktemp -d)
+mkdir "$workdir/.git"
 export PAPYRI_CONTROL_SOCKET="$workdir/control.sock"
 export XDG_CONFIG_HOME="$workdir/config"
 export XDG_DATA_HOME="$workdir/data"
@@ -82,7 +83,6 @@ local root = vim.env.PAPYRI_PLUGIN_ROOT
 package.path = root .. '/lua/?.lua;' .. root .. '/lua/?/init.lua;' .. package.path
 
 local papyri = require('papyri')
-local attach = require('papyri.attach')
 local path = vim.env.PAPYRI_TEST_FILE
 local messages = {}
 vim.notify = function(message) table.insert(messages, message) end
@@ -101,13 +101,13 @@ local bufnr = vim.api.nvim_get_current_buf()
 vim.bo[bufnr].filetype = 'markdown'
 vim.api.nvim_exec_autocmds('FileType', { buffer = bufnr })
 
-attach.attach(bufnr, { quiet = true })
-if not vim.wait(5000, function() return attach.status().attached end, 10) then
+papyri.session:attach(bufnr, { quiet = true })
+if not vim.wait(5000, function() return papyri.session:status().attached end, 10) then
   error('plugin did not attach: ' .. table.concat(messages, '; '))
 end
 
 vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { '# Plugin hello', '', 'Live text.' })
-attach.update_now()
+papyri.session:update_now()
 
 local found = false
 for _ = 1, 25 do
@@ -127,7 +127,7 @@ if not found then error('the plugin overlay did not render in the preview') end
 local revealed
 papyri.client:request(
   'preview.reveal',
-  { owner = attach.status().owner, path = path, line = 2, align = 'center' },
+  { owner = papyri.session:status().owner, path = path, line = 2, align = 'center' },
   function(err, value) revealed = { err = err, value = value } end
 )
 if not vim.wait(3000, function() return revealed ~= nil end, 10) then
@@ -166,7 +166,7 @@ end
 local long_text = table.concat(long_lines, '\n') .. '\n'
 local updated
 papyri.client:request('preview.update', {
-  owner = attach.status().owner,
+  owner = papyri.session:status().owner,
   revision = 2,
   documents = { { path = path, text = long_text } },
 }, function(err) updated = { err = err } end)
@@ -191,7 +191,7 @@ end
 if not long_visible then error('long Markdown overlay did not render') end
 
 local before_view = vim.fn.winsaveview().topline
-attach.suppress_viewport_until = 0
+papyri.session.suppress_viewport_until = 0
 local scrolled
 papyri.client:request('scroll.to', { y = 600 }, function(err, value)
   scrolled = { err = err, value = value }
@@ -218,9 +218,9 @@ for _, tab in ipairs(before_state.value.tabs or {}) do
   if tab.path == path then before_y = tab.scroll end
 end
 vim.fn.winrestview({ topline = 20 })
-attach.last_topline = nil
-attach.suppress_scroll_sync_until = 0
-attach.sync_viewport()
+papyri.session.last_topline = nil
+papyri.session.suppress_scroll_sync_until = 0
+papyri.session:sync_viewport()
 local moved = false
 for _ = 1, 25 do
   local reply
@@ -236,8 +236,8 @@ for _ = 1, 25 do
 end
 if not moved then error('Neovim viewport scroll did not move the preview') end
 
-attach.detach(false)
-if not vim.wait(3000, function() return not attach.status().attached end, 10) then
+papyri.session:detach(false)
+if not vim.wait(3000, function() return not papyri.session:status().attached end, 10) then
   error('plugin did not detach')
 end
 
@@ -254,7 +254,6 @@ local root = vim.env.PAPYRI_PLUGIN_ROOT
 package.path = root .. '/lua/?.lua;' .. root .. '/lua/?/init.lua;' .. package.path
 
 local papyri = require('papyri')
-local attach = require('papyri.attach')
 local main = vim.env.PAPYRI_TEST_MAIN
 local chapter = vim.env.PAPYRI_TEST_CHAPTER
 local messages = {}
@@ -274,17 +273,17 @@ local bufnr = vim.api.nvim_get_current_buf()
 vim.bo[bufnr].filetype = 'typst'
 vim.api.nvim_exec_autocmds('FileType', { buffer = bufnr })
 
-attach.attach(bufnr, { quiet = true })
-if not vim.wait(8000, function() return attach.status().attached end, 10) then
+papyri.session:attach(bufnr, { quiet = true })
+if not vim.wait(8000, function() return papyri.session:status().attached end, 10) then
   error('typst attach failed: ' .. table.concat(messages, '; '))
 end
-local status = attach.status()
+local status = papyri.session:status()
 if status.kind ~= 'typst' then error('expected a Typst attachment') end
 if status.root ~= main then error('typst root was ' .. tostring(status.root)) end
 if not vim.tbl_contains(status.paths, chapter) then error('chapter path was not attached') end
 
 vim.api.nvim_buf_set_lines(bufnr, 2, 3, false, { 'Live chapter text.' })
-attach.update_now()
+papyri.session:update_now()
 
 local mounted = false
 for _ = 1, 25 do
@@ -304,7 +303,7 @@ if not mounted then error('the Typst live pane did not start Tinymist') end
 local revealed
 papyri.client:request(
   'preview.reveal',
-  { owner = attach.status().owner, path = chapter, line = 2, character = 0, align = 'center' },
+  { owner = papyri.session:status().owner, path = chapter, line = 2, character = 0, align = 'center' },
   function(err, value) revealed = { err = err, value = value } end
 )
 if not vim.wait(5000, function() return revealed ~= nil end, 10) then
@@ -312,8 +311,8 @@ if not vim.wait(5000, function() return revealed ~= nil end, 10) then
 end
 if revealed.err then error('typst preview.reveal failed: ' .. revealed.err) end
 
-attach.detach(false)
-if not vim.wait(3000, function() return not attach.status().attached end, 10) then
+papyri.session:detach(false)
+if not vim.wait(3000, function() return not papyri.session:status().attached end, 10) then
   error('typst plugin did not detach')
 end
 
