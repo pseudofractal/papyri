@@ -54,11 +54,11 @@ end
 
 --- Add a Typst buffer to the attachment set, respecting the path limit.
 function M.ensure_path(state, bufnr, max_paths, on_limit)
-  if state.kind ~= 'typst' or not state.root then
+  if state.target.kind ~= 'typst' or not state.target.root then
     return nil
   end
   local path = text.path(bufnr)
-  if not path or not paths.typst_allowed(state.root, path) then
+  if not path or not paths.typst_allowed(state.target.root, path) then
     return nil
   end
   if not vim.tbl_contains(state.paths, path) then

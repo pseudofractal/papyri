@@ -2,11 +2,11 @@
 local M = {}
 
 M.defaults = {
-  auto_attach = true,
+  auto_attach = false,
   follow = true,
   follow_insert = false,
   debounce_ms = 120,
-  launch = true,
+  launch = false,
   launch_timeout = 15000,
   decorationless = true,
   takeover = 'prompt',

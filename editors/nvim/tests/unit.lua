@@ -48,6 +48,8 @@ end
 
 test('config defaults include Typst, scroll sync, and optional hooks', function()
   local cfg = config.merge({})
+  equal(cfg.auto_attach, false)
+  equal(cfg.launch, false)
   equal(cfg.typst_main, 'main.typ')
   truthy(vim.tbl_contains(cfg.filetypes, 'typst'))
   equal(cfg.scroll_sync, true)

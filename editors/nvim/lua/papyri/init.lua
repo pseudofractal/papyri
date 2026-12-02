@@ -1,7 +1,7 @@
 local config_module = require('papyri.config')
 local paths = require('papyri.paths')
 local socket = require('papyri.socket')
-local attach = require('papyri.attach')
+local Session = require('papyri.attach')
 local timer = require('papyri.timer')
 
 --- User-facing commands, Lua API, and control connection lifecycle.
@@ -47,8 +47,8 @@ local function visual_selection()
   if #lines == 0 then
     return ''
   end
-  lines[1] = lines[1]:sub(start[3])
   lines[#lines] = lines[#lines]:sub(1, finish[3])
+  lines[1] = lines[1]:sub(start[3])
   return table.concat(lines, '\n')
 end
 
@@ -57,17 +57,18 @@ function M.ensure_connection(callback, path, allow_launch)
   if allow_launch == nil then
     allow_launch = true
   end
-  if M.client.connected then
+  local client = M.client
+  if client.connected then
     callback(nil)
     return
   end
-  M.client:connect(function(err)
+  client:connect(function(err)
     if not err then
       M.disconnect_notified = false
       callback(nil)
       return
     end
-    if not allow_launch or not M.config.launch then
+    if client.closed or not allow_launch or not M.config.launch then
       callback(err)
       return
     end
@@ -102,8 +103,6 @@ end
 local function release_launch_lock(fd, path)
   if fd then
     pcall(vim.uv.fs_close, fd)
-  end
-  if path then
     pcall(vim.uv.fs_unlink, path)
   end
 end
@@ -221,7 +220,7 @@ function M.open(path)
   local bufnr = vim.api.nvim_get_current_buf()
   local attach_path = paths.attachable_path(bufnr, M.config)
   if attach_path == path then
-    attach.attach(bufnr, { quiet = false, reveal = true })
+    M.session:attach(bufnr, { quiet = false, reveal = true })
     return
   end
   M.request('open', { path = path })
@@ -239,22 +238,18 @@ function M.root()
     notify('Save the buffer inside a project before using :Papyri root.', vim.log.levels.WARN)
     return
   end
-  attach.attach(bufnr, { quiet = false, reveal = true, force = true, root = path })
+  M.session:attach(bufnr, { quiet = false, reveal = true, force = true, root = path })
 end
 
 function M.close()
-  local status = attach.status()
-  if status.attached and (status.root or status.path) then
-    local path = status.root or status.path
-    attach.detach(false)
-    M.request('close', { path = path }, nil, false)
-    return
+  if not M.session:stop(true, false) then
+    M.request('close', {}, nil, false)
   end
-  M.request('close', {}, nil, false)
 end
 
 function M.toggle()
-  if attach.status().attached then
+  local status = M.session:status()
+  if status.attached or status.pending then
     M.close()
   else
     M.open()
@@ -262,19 +257,19 @@ function M.toggle()
 end
 
 function M.detach()
-  attach.detach(false)
+  M.session:detach(false)
 end
 
 function M.reveal()
-  attach.reveal(true)
+  M.session:reveal(true)
 end
 
 function M.follow(value)
-  attach.toggle_follow(parse_toggle(value, 'follow'))
+  M.session:toggle_follow(parse_toggle(value, 'follow'))
 end
 
 function M.status()
-  local state = attach.status()
+  local state = M.session and M.session:status() or {}
   local connection = M.client and M.client.connected and 'connected' or 'disconnected'
   local parts = { 'papyri: ' .. connection }
   if state.attached and state.path then
@@ -285,6 +280,9 @@ function M.status()
     end
   else
     table.insert(parts, 'attached=no')
+  end
+  if state.pending then
+    table.insert(parts, 'pending=' .. state.pending)
   end
   table.insert(parts, 'follow=' .. (state.follow and 'on' or 'off'))
   table.insert(parts, 'scroll=' .. (state.scroll and 'on' or 'off'))
@@ -324,7 +322,7 @@ end
 
 function M.shutdown()
   if M.client then
-    attach.shutdown()
+    M.session:shutdown()
     M.client:close()
   end
 end
@@ -340,7 +338,7 @@ function M.start()
 end
 
 function M.scroll_sync(value)
-  attach.toggle_scroll_sync(parse_toggle(value, 'scroll sync'))
+  M.session:toggle_scroll_sync(parse_toggle(value, 'scroll sync'))
 end
 
 function M.takeover()
@@ -349,7 +347,7 @@ function M.takeover()
     notify('This buffer is not attachable.', vim.log.levels.WARN)
     return
   end
-  attach.attach(bufnr, { quiet = false, takeover = true, force = true })
+  M.session:attach(bufnr, { quiet = false, takeover = true, force = true })
 end
 
 function M.tabs()
@@ -461,11 +459,13 @@ end
 
 --- Install commands and autocommands. Setup is required before use.
 function M.setup(options)
+  local config = config_module.merge(options)
+  local socket_path = paths.socket_path(config)
   if M.client then
-    attach.shutdown()
+    M.session:shutdown()
     M.client:close()
   end
-  M.config = config_module.merge(options)
+  M.config = config
   M.launching = false
   M.launch_waiters = {}
   M.disconnect_notified = false
@@ -473,15 +473,20 @@ function M.setup(options)
   M.app_version = nil
   M.app_build = nil
   M.client = socket.new({
-    path = paths.socket_path(M.config),
+    path = socket_path,
     notify = notify,
     max_request_bytes = M.config.max_request_bytes,
   })
-  M.client.on_connect = function()
+  local client = M.client
+  local session = Session.new(M.config, client, notify, M.ensure_connection)
+  M.session = session
+  client.on_connect = function()
     M.disconnect_notified = false
-    M.client:subscribe({ 'state', 'preview.jump', 'preview.viewport' }, function(err, result)
+    client:subscribe({ 'state', 'preview.jump', 'preview.viewport' }, function(err, result)
       if err then
-        notify('Papyri subscription failed: ' .. err, vim.log.levels.WARN)
+        if client.connected then
+          notify('Papyri subscription failed: ' .. err, vim.log.levels.WARN)
+        end
         return
       end
       if result and result.state then
@@ -510,11 +515,11 @@ function M.setup(options)
       if M.config.decorationless then
         M.request('decorationless', { enabled = true }, nil, false)
       end
-      attach.on_connect()
+      session:on_connect()
     end)
   end
   M.client.on_disconnect = function(reason)
-    attach.on_disconnect()
+    session:on_disconnect()
     if M.disconnect_notified then
       return
     end
@@ -522,67 +527,66 @@ function M.setup(options)
     notify('Papyri connection lost; reconnecting. ' .. tostring(reason or ''), vim.log.levels.WARN)
   end
   M.client.on_state = function(state)
-    attach.on_state(state)
+    session:on_state(state)
   end
   M.client:on('preview.jump', function(data)
-    attach.on_jump(data)
+    session:on_jump(data)
   end)
   M.client:on('preview.viewport', function(data)
-    attach.on_viewport(data)
+    session:on_viewport(data)
   end)
-  attach.setup(M.config, M.client, notify, M.ensure_connection)
 
   local group = vim.api.nvim_create_augroup('Papyri', { clear = true })
   vim.api.nvim_create_autocmd({ 'BufEnter', 'FileType' }, {
     group = group,
     callback = function(args)
       vim.schedule(function()
-        attach.on_buf_enter(args.buf)
+        session:on_buf_enter(args.buf)
       end)
     end,
   })
   vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'BufReadPost' }, {
     group = group,
     callback = function(args)
-      attach.on_text_changed(args.buf)
+      session:on_text_changed(args.buf)
     end,
   })
   vim.api.nvim_create_autocmd('BufWritePost', {
     group = group,
     callback = function(args)
-      attach.on_write(args.buf)
+      session:on_write(args.buf)
     end,
   })
   vim.api.nvim_create_autocmd({ 'BufDelete', 'BufWipeout' }, {
     group = group,
     callback = function(args)
-      attach.on_delete(args.buf)
+      session:on_delete(args.buf)
     end,
   })
   vim.api.nvim_create_autocmd('CursorMoved', {
     group = group,
     callback = function()
-      attach.reveal(false)
+      session:reveal(false)
     end,
   })
   vim.api.nvim_create_autocmd('CursorMovedI', {
     group = group,
     callback = function()
       if M.config.follow_insert then
-        attach.reveal(false)
+        session:reveal(false)
       end
     end,
   })
   vim.api.nvim_create_autocmd('InsertLeave', {
     group = group,
     callback = function()
-      attach.reveal(false)
+      session:reveal(false)
     end,
   })
   vim.api.nvim_create_autocmd('WinScrolled', {
     group = group,
     callback = function()
-      attach.schedule_viewport_sync()
+      session:schedule_viewport_sync()
     end,
   })
   vim.api.nvim_create_autocmd('VimLeavePre', {

@@ -16,8 +16,9 @@ Papyri is a local-first Markdown, PDF, Typst, and LaTeX viewer. This plugin
 keeps Papyri as the preview window and lets Neovim own the text of attached
 Markdown and Typst buffers.
 
-Entering a saved buffer inside the project root attaches it to a single
-companion tab. Unsaved buffer text streams to Papyri as a preview-only overlay.
+Use :Papyri open to attach a saved buffer to a single companion tab. Start
+Papyri first, or enable launching with the launch option. Unsaved buffer text
+streams to Papyri as a preview-only overlay.
 Cursor movement reveals the matching block, and clicking the preview moves the
 Neovim cursor to that source location. While attached, Papyri's own source
 editor is disabled for every owned document.
@@ -38,11 +39,11 @@ require('papyri').setup(opts)
 
 All options are optional:
 
-  auto_attach     boolean  Attach saved Markdown/Typst buffers on entry. Default true.
+  auto_attach     boolean  Attach saved Markdown/Typst buffers on entry. Default false.
   follow          boolean  Reveal the cursor line. Default true.
   follow_insert   boolean  Reveal while typing in insert mode. Default false.
   debounce_ms     number   Coalesce updates and reveals, 0-5000. Default 120.
-  launch          boolean  Launch Papyri when the socket is absent. Default true.
+  launch          boolean  Launch Papyri when the socket is absent. Default false.
   launch_timeout  number   Launch wait in milliseconds, 100-60000. Default 15000.
   decorationless  boolean  Hide Papyri chrome when connecting. Default true.
   takeover        string   "prompt", "always", or "never". Default "prompt".
@@ -98,7 +99,7 @@ expects `preview.attach`; an older Papyri build gets a warning.
                             Set or toggle decoration-less mode.
   :Papyri live [value]      Set or toggle the Typst live pane.
   :Papyri takeover          Force a takeover for the current buffer.
-  :Papyri start             Connect or launch Papyri.
+  :Papyri start             Connect, or launch if enabled.
   :Papyri refresh           Request a document refresh.
   :Papyri status            Show connection and attachment state.
   :Papyri focus             Raise the Papyri window.
@@ -129,7 +130,7 @@ All functions are on the `papyri` module:
   papyri.decorationless([value])
                             Set or toggle decoration-less mode.
   papyri.takeover()         Force a takeover for the current buffer.
-  papyri.start()            Connect or launch Papyri.
+  papyri.start()            Connect, or launch if enabled.
   papyri.status()           Return a status string.
   papyri.request(method, params, callback)
                             Send a control method directly.
@@ -144,6 +145,10 @@ app build and preview features, and the Typst/Markdown LSPs.
 - A five-second heartbeat keeps the attachment alive. Papyri drops the overlay
   after fifteen seconds without one, so a crashed Neovim cannot leave stale
   text in the preview.
+- If Papyri closes, background updates pause. Use :Papyri open in another
+  buffer to change the pending selection. When Papyri returns, the plugin
+  restores the latest selection and buffer text if ownership is available.
+  :Papyri detach and :Papyri close cancel a pending attachment or restoration.
 - Quitting Neovim detaches but leaves Papyri running. Use `:Papyri quit` to
   close the window.
 - Typst root resolution checks `typst_root(bufnr)`, a buffer named

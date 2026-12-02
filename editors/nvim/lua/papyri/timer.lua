@@ -18,8 +18,12 @@ end
 function M.after(delay_ms, callback)
   local timer = vim.uv.new_timer()
   timer:start(delay_ms, 0, function()
-    M.stop(timer)
-    vim.schedule(callback)
+    vim.schedule(function()
+      if not timer:is_closing() then
+        M.stop(timer)
+        callback()
+      end
+    end)
   end)
   return timer
 end
@@ -28,7 +32,11 @@ end
 function M.every(interval_ms, callback)
   local timer = vim.uv.new_timer()
   timer:start(interval_ms, interval_ms, function()
-    vim.schedule(callback)
+    vim.schedule(function()
+      if not timer:is_closing() then
+        callback()
+      end
+    end)
   end)
   return timer
 end

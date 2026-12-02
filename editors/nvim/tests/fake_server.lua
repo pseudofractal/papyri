@@ -156,6 +156,10 @@ function Server:handle(connection, line)
     return
   end
   if message.method == 'preview.detach' then
+    if self.state.attachment.active and self.state.attachment.owner ~= message.params.owner then
+      self:fail(connection, message.id, 'This editor does not own the preview attachment.')
+      return
+    end
     self.state.attachment = copy(inactive)
     self:respond(connection, message.id, copy(self.state))
     return
