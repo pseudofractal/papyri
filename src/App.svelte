@@ -505,10 +505,12 @@
   const hasCompilableTab = $derived(
     workspace.tabs.some((tab) => isLatex(tab.path) || isTypst(tab.path)),
   );
-  const hasCompilableContext = $derived(
-    hasCompilableTab ||
-      (workspace.busy && (isLatex(workspace.openingPath) || isTypst(workspace.openingPath))),
+  const compileLogPath = $derived(
+    [workspace.busy ? workspace.openingPath : '', workspace.active, workspace.secondary].find(
+      (path) => isLatex(path) || isTypst(path),
+    ) ?? workspace.tabs.find((tab) => isLatex(tab.path) || isTypst(tab.path))?.path,
   );
+  const hasCompilableContext = $derived(!!compileLogPath);
   $effect(() => {
     if (compileLogOpen && !hasCompilableContext) compileLogOpen = false;
   });
@@ -1027,9 +1029,13 @@
     if (lastFile && window.innerWidth < NARROW_VIEWPORT) sidebar = false;
   }
   $effect(() => {
-    const file = workspace.recentFiles[0];
+    const file = workspace.active;
     if (!file) return;
-    untrack(() => updateRecentFolders(dirname(file), file));
+    untrack(() => {
+      const root = workspace.searchRoot;
+      const project = !isRootPath(root) && relativeProjectPath(root, file) !== file;
+      updateRecentFolders(project ? root : dirname(file), file);
+    });
   });
   async function chooseFolder() {
     try {
@@ -1112,11 +1118,11 @@
     if (target.kind === 'blocked')
       workspace.error = 'This link uses an unsupported or unsafe URL scheme.';
   }
-  async function refresh() {
+  async function refresh(retryFailed = true) {
     if (refreshing) return;
     refreshing = true;
     try {
-      await workspace.refresh();
+      await workspace.refresh({ retryFailed });
       void refreshLatexProjectMetadata();
     } finally {
       refreshing = false;
@@ -2741,7 +2747,8 @@
   async function attachControl(options: ControlPreviewAttachOptions) {
     const request = await normalizeAttachment(options);
     const { path, kind, paths, documents } = request;
-    const { previousPaths, reuseTypstPane, replacingOwner } = resolveAttachPlan(
+    const previousRoot = attachment?.root;
+    const { reuseTypstPane, replacingOwner } = resolveAttachPlan(
       attachment,
       request,
       options.owner,
@@ -2753,10 +2760,9 @@
       throw new ControlActionError('attachment-open', `Could not open ${path}.`);
     if (editorVisible && editorDraft && paths.includes(editorDraft.path)) editing = false;
     if (replacingOwner) clearAttachment('replaced');
-    for (const previous of previousPaths) {
-      if (previous === path) continue;
-      clearPreviewOverlay(previous);
-      if (workspace.tabs.some((tab) => tab.path === previous)) workspace.close(previous);
+    if (previousRoot && previousRoot !== path) {
+      clearPreviewOverlay(previousRoot);
+      workspace.closeCompanion(previousRoot);
     }
     for (const attachedPath of paths) dropCleanEditorDraft(attachedPath);
     applyAttachmentOverlays(kind, path, documents, reuseTypstPane);
@@ -3705,7 +3711,7 @@
       }
     })();
     const timer = setInterval(() => {
-      if (!document.hidden && workspace.source?.live) void refresh();
+      if (!document.hidden && workspace.source?.live) void refresh(false);
     }, 2000);
     const attachmentTimer = setInterval(() => {
       if (attachment && isAttachmentExpired(attachment, Date.now(), ATTACHMENT_LEASE_MS))
@@ -3905,8 +3911,10 @@
                 >{/if}
               <button class="icon-button small" aria-label="Open documents" onclick={chooseFile}
                 ><FileText size={15} /></button
-              ><button class="icon-button small" aria-label="Refresh files" onclick={refresh}
-                ><RefreshCw size={14} /></button
+              ><button
+                class="icon-button small"
+                aria-label="Refresh files"
+                onclick={() => void refresh()}><RefreshCw size={14} /></button
               >
             </div>
           </div>
@@ -4258,7 +4266,7 @@
                     }}
                     onrendererror={(path, error) => void workspace.showSource(path, error)}
                     onbuildjump={(line) => void openEditorAt(Math.max(0, line - 1))}
-                    onbuildretry={() => void workspace.refresh()}
+                    onbuildretry={() => void refresh()}
                     onbuildcopy={(text) => void copyBuildLog(text)}
                     ondismiss={dismiss}
                     onheadings={(value) => {
@@ -4658,12 +4666,15 @@
     onclose={() => (settings = false)}
     onchange={updatePreferences}
   />{/if}
-{#if desktop && compileLogOpen}<CompileLog
-    width={preferences.logWidth}
-    height={preferences.logHeight}
-    oncopy={writeClipboard}
-    onclose={() => (compileLogOpen = false)}
-  />{/if}
+{#if desktop && compileLogOpen && compileLogPath}
+  {#key compileLogPath}<CompileLog
+      path={compileLogPath}
+      width={preferences.logWidth}
+      height={preferences.logHeight}
+      oncopy={writeClipboard}
+      onclose={() => (compileLogOpen = false)}
+    />{/key}
+{/if}
 {#if paletteOpen && workspace.source}<CommandPalette
     source={workspace.source}
     directory={workspace.directory}

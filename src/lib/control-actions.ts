@@ -477,14 +477,8 @@ export function createControlActions(context: ControlContext): ControlActions {
       await context.refresh();
       return context.state();
     },
-    latexStatus: async () => {
-      await context.workspaceReady;
-      return context.latexStatus();
-    },
-    latexCancel: async (path) => {
-      await context.workspaceReady;
-      return context.latexCancel(path);
-    },
+    latexStatus: () => context.latexStatus(),
+    latexCancel: (path) => context.latexCancel(path ? normalize(path) : undefined),
     editorOpen: async () => {
       await context.workspaceReady;
       await context.editor.open();

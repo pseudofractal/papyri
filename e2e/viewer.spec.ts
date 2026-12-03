@@ -186,7 +186,7 @@ test('uses Catppuccin file icons in tabs and the command palette', async ({ page
   await expect(fileOption.locator('.file-type-icon svg')).toHaveCount(1);
 });
 
-test('reopens the most recent project when launched at home', async ({ page }) => {
+test('reopens a nested document without losing the project root', async ({ page }) => {
   await page.route('**/', async (route) => {
     const response = await route.fetch();
     await route.fulfill({
@@ -195,13 +195,15 @@ test('reopens the most recent project when launched at home', async ({ page }) =
     });
   });
   await page.addInitScript(() => {
-    localStorage.setItem(
-      'papyri.recentFolders',
-      JSON.stringify({
-        version: 1,
-        folders: [{ path: '/work/project', lastFile: '/work/project/notes.md' }],
-      }),
-    );
+    if (!localStorage.getItem('papyri.recentFolders')) {
+      localStorage.setItem(
+        'papyri.recentFolders',
+        JSON.stringify({
+          version: 1,
+          folders: [{ path: '/work/project', lastFile: '/work/project/chapters/notes.md' }],
+        }),
+      );
+    }
     Object.defineProperty(window, '__PAPYRI_HOME__', { value: '/home/user' });
     Object.defineProperty(window, '__PAPYRI_HOST_TOKEN__', { value: 'test-token' });
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
@@ -213,8 +215,14 @@ test('reopens the most recent project when launched at home', async ({ page }) =
             if (args.path === '/work/project')
               return [
                 {
-                  name: 'notes.md',
-                  path: '/work/project/notes.md',
+                  name: 'chapters',
+                  path: '/work/project/chapters',
+                  directory: true,
+                  symlink: false,
+                },
+                {
+                  name: 'references.md',
+                  path: '/work/project/references.md',
                   directory: false,
                   symlink: false,
                 },
@@ -241,6 +249,19 @@ test('reopens the most recent project when launched at home', async ({ page }) =
       .locator('.tab-select')
       .filter({ hasText: 'notes.md' }),
   ).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(localStorage.getItem('papyri.recentFolders')!).folders[0]),
+    )
+    .toEqual({ path: '/work/project', lastFile: '/work/project/chapters/notes.md' });
+  await page.reload();
+  await expect(
+    page.frameLocator('iframe').getByRole('heading', { name: 'Restored project' }),
+  ).toBeVisible();
+  await openCommandPalette(page);
+  const search = page.getByRole('combobox', { name: 'Search files and commands' });
+  await search.fill('references');
+  await expect(page.getByRole('option', { name: /references\.md/ })).toBeVisible();
 });
 
 test('searches nested files and commands with the keyboard palette', async ({ page }) => {

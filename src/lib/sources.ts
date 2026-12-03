@@ -77,6 +77,27 @@ export function importedSource(files: File[]): Source {
 export const native = '__TAURI_INTERNALS__' in window;
 /** True only for the desktop shell; mobile builds use their own source. */
 export const desktop = native && platform.desktop;
+function compilerSettings(path: string, preferences: Preferences) {
+  const engine = preferences.latexEngine;
+  const compilerPath = isTypst(path) ? preferences.typstPath : preferences.latexPaths[engine];
+  const key = isTypst(path) ? compilerPath : `${engine}:${compilerPath}`;
+  return { engine, compilerPath, key };
+}
+
+function compilerFailure(error: unknown) {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'kind' in error &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    if (error.kind === 'cancelled' || error.kind === 'busy' || error.kind === 'failed')
+      return { kind: error.kind, message: error.message };
+  }
+  return { kind: 'failed' as const, message: String(error) };
+}
+
 export async function desktopSource(getPreferences: () => Preferences): Promise<{
   source: Source;
   initial: { path: string; directory: boolean; explicit: boolean };
@@ -95,10 +116,8 @@ export async function desktopSource(getPreferences: () => Preferences): Promise<
       live: true,
       async stamp(path) {
         const stamp = await invokeHost<string>('document_stamp', { path });
-        const prefs = getPreferences();
-        if (isTypst(path)) return `${stamp}|${prefs.typstPath}`;
-        return isLatex(path)
-          ? `${stamp}|${prefs.latexEngine}:${prefs.latexPaths[prefs.latexEngine]}`
+        return isTypst(path) || isLatex(path)
+          ? `${stamp}|${compilerSettings(path, getPreferences()).key}`
           : stamp;
       },
       list: (path) => invokeHost<Entry[]>('list_directory', { path }),
@@ -118,39 +137,30 @@ export async function desktopSource(getPreferences: () => Preferences): Promise<
       async read(path) {
         if (!isPdf(path) && !isTypst(path) && !isLatex(path))
           return invokeHost<FileData>('read_document', { path });
-        const prefs = getPreferences();
-        const engine = prefs.latexEngine;
-        const compilerPath = isTypst(path) ? prefs.typstPath : prefs.latexPaths[engine];
-        let stamp = await invokeHost<string>('document_stamp', { path });
+        const { engine, compilerPath, key } = compilerSettings(path, getPreferences());
+        const stamp = await invokeHost<string>('document_stamp', { path });
         try {
           const bytes = new Uint8Array(
             await invokeHost<ArrayBuffer>('read_pdf', { path, engine, compilerPath }),
           );
-          if (isTypst(path) || isLatex(path)) {
-            const latestStamp = await invokeHost<string>('document_stamp', { path });
-            if (stamp.split('|', 1)[0] !== latestStamp.split('|', 1)[0])
-              throw new Error('Document changed during compilation. Try again.');
-            stamp = latestStamp;
+          if (isPdf(path)) return { text: '', bytes, stamp };
+          const latestStamp = await invokeHost<string>('document_stamp', { path });
+          if (stamp.split('|', 1)[0] !== latestStamp.split('|', 1)[0])
+            throw new Error('Document changed during compilation. Try again.');
+          if (compilerSettings(path, getPreferences()).key !== key) {
+            const format = isTypst(path) ? 'Typst' : 'LaTeX';
+            throw new Error(`${format} compiler settings changed during compilation. Try again.`);
           }
-          if (isTypst(path)) {
-            if (getPreferences().typstPath !== compilerPath)
-              throw new Error('Typst compiler settings changed during compilation. Try again.');
-            stamp += `|${compilerPath}`;
-          }
-          if (isLatex(path)) {
-            const current = getPreferences();
-            if (current.latexEngine !== engine || current.latexPaths[engine] !== compilerPath)
-              throw new Error('LaTeX compiler settings changed during compilation. Try again.');
-            stamp += `|${engine}:${compilerPath}`;
-          }
-          return { text: '', bytes, stamp };
+          return { text: '', bytes, stamp: `${latestStamp}|${key}` };
         } catch (error) {
-          if (isPdf(path)) throw error;
+          const { kind, message } = compilerFailure(error);
+          if (isPdf(path)) throw new Error(message, { cause: error });
           const file = await invokeHost<FileData>('read_document', { path });
           return {
             ...file,
-            compilationError: `Compilation failed. ${String(error)}`,
-            retryCompilation: true,
+            stamp: `${stamp}|${key}`,
+            compilationError: kind === 'failed' ? `Compilation failed. ${message}` : message,
+            retryCompilation: kind === 'busy',
           };
         }
       },

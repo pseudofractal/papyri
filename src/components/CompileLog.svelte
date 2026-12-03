@@ -11,11 +11,13 @@
   const COPY_FEEDBACK_MS = 1600;
 
   let {
+    path,
     width,
     height,
     oncopy,
     onclose,
   }: {
+    path: string;
     width: number;
     height: number;
     oncopy: (text: string) => Promise<boolean>;
@@ -57,7 +59,7 @@
 
   async function refresh() {
     try {
-      const next = await invokeHost<CompileLogSnapshot | null>('compile_log');
+      const next = await invokeHost<CompileLogSnapshot | null>('compile_log', { path });
       if (next) {
         status = next;
         active = next.active;
@@ -126,7 +128,7 @@
       {:else}
         <div class="log-empty">
           <strong>No compilation log yet</strong>
-          <span>Compile a LaTeX or Typst document to see its output here.</span>
+          <span>This document has no recent compiler output.</span>
           {#if error}<span class="log-error">{error}</span>{/if}
         </div>
       {/if}

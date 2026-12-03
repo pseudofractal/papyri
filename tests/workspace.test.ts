@@ -110,6 +110,25 @@ describe('workspace navigation and live updates', () => {
     expect(workspace.activeTab?.stamp).toBe('1|/usr/bin/typst');
     expect(compiledReads).toBe(0);
   });
+  it('retires only tabs opened by the companion', async () => {
+    const { source, files } = memorySource();
+    files.set('/chapter.typ', { text: '= Chapter', stamp: '1' });
+    const workspace = new Workspace();
+    workspace.changeSource(source);
+    await workspace.open('/a.md');
+    await workspace.openSource('/a.md');
+    await workspace.openSource('/chapter.typ');
+    await workspace.openSource('/b.md');
+    workspace.closeCompanion('/a.md');
+    workspace.closeCompanion('/chapter.typ');
+    expect(workspace.tabs.map(({ path }) => path)).toEqual(['/a.md', '/b.md']);
+
+    await workspace.open('/b.md');
+    await workspace.openSource('/a.md');
+    workspace.closeCompanion('/b.md');
+    expect(workspace.tabs.map(({ path }) => path)).toEqual(['/a.md', '/b.md']);
+  });
+
   it('keeps recently opened files in order and clears them when the source changes', async () => {
     const workspace = new Workspace();
     workspace.changeSource(memorySource().source);
@@ -142,6 +161,41 @@ describe('workspace navigation and live updates', () => {
       error: '',
       revision: 1,
     });
+  });
+
+  it('keeps the last PDF and waits after cancellation or failure at the same stamp', async () => {
+    const { source, files } = memorySource();
+    const pdf = Uint8Array.of(1);
+    const path = '/paper.tex';
+    const read = source.read;
+    let builds = 0;
+    source.read = async (path) => {
+      builds++;
+      return read(path);
+    };
+    files.set(path, { text: '', stamp: '1', bytes: pdf });
+    const workspace = new Workspace();
+    workspace.changeSource(source);
+    await workspace.open(path);
+    files.set(path, { text: 'source', stamp: '2', compilationError: 'Compilation cancelled.' });
+    await workspace.refresh();
+    await workspace.refresh();
+    expect(builds).toBe(2);
+    expect(workspace.activeTab?.bytes).toEqual(pdf);
+    expect(workspace.activeTab?.error).toContain('Compilation cancelled.');
+
+    files.set(path, { text: 'broken', stamp: '3', compilationError: 'Compilation failed.' });
+    await workspace.refresh();
+    await workspace.refresh();
+    expect(builds).toBe(3);
+    expect(workspace.activeTab?.bytes).toEqual(pdf);
+
+    const repaired = Uint8Array.of(2);
+    files.set(path, { text: '', stamp: '3', bytes: repaired });
+    await workspace.refresh({ retryFailed: true });
+    expect(builds).toBe(4);
+    expect(workspace.activeTab?.bytes).toEqual(repaired);
+    expect(workspace.activeTab?.error).toBe('');
   });
 
   it('retains the last compiled preview when a refresh fails to compile', async () => {

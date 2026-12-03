@@ -1,6 +1,10 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { ControlActionError } from './control';
-import { createMutationQueue } from './control-queue';
+import {
+  CONTROL_REQUEST_EXPIRED,
+  controlRequestExpired,
+  createMutationQueue,
+} from './control-queue';
 import { invokeHost } from './native';
 
 interface ControlRequest {
@@ -31,6 +35,7 @@ export async function installControl(execute: ControlExecutor): Promise<Unlisten
     'clipboard.get',
     'window.list',
     'window.capture',
+    'latex.status',
   ]);
   const viewMethods = new Set([
     'theme',
@@ -118,6 +123,11 @@ export async function installControl(execute: ControlExecutor): Promise<Unlisten
   const enqueueView = createMutationQueue();
   const enqueueTool = createMutationQueue();
   const dispatch = (method: string, params: Record<string, unknown>, deadline?: number) => {
+    // Cancellation must run even while a document open is awaiting its compiler.
+    if (method === 'latex.cancel') {
+      if (controlRequestExpired(deadline)) throw new Error(CONTROL_REQUEST_EXPIRED);
+      return execute(method, params);
+    }
     if (readOnly.has(method)) return execute(method, params);
     const isDocument =
       documentMethods.has(method) ||

@@ -1,4 +1,4 @@
-use crate::{bibliography, files, latex, typst};
+use crate::{bibliography, compile_log::CompileFailure, files, latex, typst};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -168,8 +168,10 @@ pub fn latex_compile_status() -> Option<latex::CompileStatus> {
   latex::compile_status()
 }
 #[tauri::command]
-pub async fn compile_log() -> Result<Option<crate::compile_log::CompileLogSnapshot>, String> {
-  blocking(|| Ok(crate::compile_log::snapshot())).await
+pub async fn compile_log(
+  path: Option<String>,
+) -> Result<Option<crate::compile_log::CompileLogSnapshot>, String> {
+  blocking(move || Ok(crate::compile_log::snapshot(path.as_deref()))).await
 }
 #[tauri::command]
 pub async fn latex_cancel_compile(path: Option<String>) -> Result<bool, String> {
@@ -184,8 +186,8 @@ pub async fn read_pdf(
   path: String,
   engine: Option<String>,
   compiler_path: Option<String>,
-) -> Result<tauri::ipc::Response, String> {
-  let bytes = blocking(move || {
+) -> Result<tauri::ipc::Response, CompileFailure> {
+  let bytes = tauri::async_runtime::spawn_blocking(move || {
     if typst::is_typst(&path) {
       typst::compile(path, compiler_path.unwrap_or_default())
     } else if latex::is_latex(&path) {
@@ -195,10 +197,11 @@ pub async fn read_pdf(
         compiler_path.unwrap_or_default(),
       )
     } else {
-      files::read_pdf(path)
+      files::read_pdf(path).map_err(CompileFailure::Failed)
     }
   })
-  .await?;
+  .await
+  .map_err(|error| CompileFailure::Failed(error.to_string()))??;
   Ok(tauri::ipc::Response::new(bytes))
 }
 #[tauri::command]

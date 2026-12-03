@@ -151,12 +151,16 @@ it('accepts a build when the discovered dependency list changes but the source d
   });
 });
 
-it.each(['/paper.typ', '/paper.tex'])('shows %s source when compilation fails', async (path) => {
+it.each([
+  { path: '/paper.typ', kind: 'failed', message: 'Compiler unavailable', retry: false },
+  { path: '/paper.tex', kind: 'cancelled', message: 'LaTeX compilation cancelled.', retry: false },
+  { path: '/paper.tex', kind: 'busy', message: 'Another LaTeX preview is compiling.', retry: true },
+])('shows $path source after a $kind compilation', async ({ path, kind, message, retry }) => {
   vi.stubGlobal('window', {});
   invokeHost.mockImplementation(async (command: string) => {
     if (command === 'initial_path') return { path: '/', directory: true };
     if (command === 'document_stamp') return 'stamp';
-    if (command === 'read_pdf') throw new Error('Compiler unavailable');
+    if (command === 'read_pdf') throw { kind, message };
     if (command === 'read_document') return { text: 'source text', stamp: 'stamp' };
     throw new Error(`Unexpected command: ${command}`);
   });
@@ -164,7 +168,8 @@ it.each(['/paper.typ', '/paper.tex'])('shows %s source when compilation fails', 
   const { source } = await desktopSource(() => structuredClone(defaults));
   await expect(source.read(path)).resolves.toMatchObject({
     text: 'source text',
-    compilationError: expect.stringContaining('Compiler unavailable'),
-    retryCompilation: true,
+    stamp: await source.stamp!(path),
+    compilationError: kind === 'failed' ? `Compilation failed. ${message}` : message,
+    retryCompilation: retry,
   });
 });

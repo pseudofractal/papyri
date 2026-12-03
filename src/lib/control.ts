@@ -1056,8 +1056,7 @@ export function resolveAttachPlan(
   request: AttachmentRequest,
   owner: string,
   takeover: boolean,
-): { previousPaths: string[]; reuseTypstPane: boolean; replacingOwner: boolean } {
-  const previousPaths = attachment ? [...attachment.paths] : [];
+): { reuseTypstPane: boolean; replacingOwner: boolean } {
   const reuseTypstPane =
     request.kind === 'typst' &&
     attachment?.kind === 'typst' &&
@@ -1069,7 +1068,7 @@ export function resolveAttachPlan(
       'attachment-replaced',
       `The preview is attached to ${attachment.owner}. Take it over to replace it.`,
     );
-  return { previousPaths, reuseTypstPane, replacingOwner };
+  return { reuseTypstPane, replacingOwner };
 }
 
 /** Validate normalized attach inputs before any side effect. */

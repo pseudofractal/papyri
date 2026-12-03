@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const typstFailure = {
   id: 7,
-  path: '/work/broken.typ',
+  path: '/broken.typ',
   engine: 'typst',
   phase: 'Failed',
   detail: 'Typst reported an error',
@@ -44,13 +44,13 @@ async function installNativeMock(page: Page, snapshot = typstFailure) {
     Object.defineProperty(window, '__PAPYRI_HOST_TOKEN__', { value: 'test-token' });
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
       value: {
-        invoke: async (command: string) => {
+        invoke: async (command: string, args: Record<string, unknown>) => {
           if (command === 'declarative_preferences') return null;
           if (command === 'initial_path') return { path: '/work', directory: true, explicit: true };
           if (command === 'list_directory') return [];
           if (command === 'document_stamp') return '1';
           if (command === 'latex_engines' || command === 'typst_binary') return [];
-          if (command === 'compile_log') return snapshot;
+          if (command === 'compile_log') return args.path === snapshot.path ? snapshot : null;
           if (command.startsWith('plugin:event|')) return 1;
           return null;
         },
@@ -132,6 +132,23 @@ test('renders a cancelled compilation without an error', async ({ page }) => {
   await expect(dialog).toContainText('Cancelled');
   await expect(dialog).toContainText('partial compiler output');
   await expect(dialog.locator('.log p.error')).toHaveCount(0);
+});
+
+test('shows only the selected document’s log', async ({ page }) => {
+  await installNativeMock(page);
+  await page.goto('/');
+  await importDocument(page, 'paper.tex', texDocument);
+  await page.getByRole('button', { name: 'Open compilation log' }).click();
+  await expect(page.getByRole('dialog', { name: 'Compilation log' })).toContainText(
+    'No compilation log yet',
+  );
+  await page.getByRole('button', { name: 'Close compilation log' }).click();
+
+  await importDocument(page, 'broken.typ', typstDocument);
+  await page.getByRole('button', { name: 'Open compilation log' }).click();
+  await expect(page.getByRole('dialog', { name: 'Compilation log' })).toContainText(
+    'error: unknown variable: heading',
+  );
 });
 
 test('renders the most recent Typst failure and copies the full log', async ({ page, context }) => {

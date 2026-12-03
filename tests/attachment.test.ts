@@ -92,7 +92,6 @@ describe('attachment decisions', () => {
 
   it('refuses takeover without the flag and reuses a same-owner Typst pane', () => {
     expect(resolveAttachPlan(attachment(), request(), 'nvim-1', false)).toEqual({
-      previousPaths: ['/papers/main.typ', '/papers/chapter.typ'],
       reuseTypstPane: true,
       replacingOwner: false,
     });

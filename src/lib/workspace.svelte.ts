@@ -21,6 +21,8 @@ export interface Tab {
   error: string;
   compilationError?: string;
   retryCompilation?: boolean;
+  failedCompilationStamp?: string;
+  companion?: boolean;
   revision: number;
 }
 /** Owns navigation and live refresh; frame messages never have access to this object. */
@@ -98,6 +100,7 @@ export class Workspace {
     this.anchor = null;
     const existing = this.tabs.find((tab) => tab.path === path);
     if (existing) {
+      if (!sourceOnly) existing.companion = false;
       this.active = path;
       this.rememberFile(path);
       this.busy = false;
@@ -135,6 +138,7 @@ export class Workspace {
           error: describeCompilationFailure(file.compilationError, false),
           compilationError: file.compilationError,
           retryCompilation: file.retryCompilation,
+          companion: sourceOnly,
           revision: 0,
         });
       }
@@ -185,6 +189,8 @@ export class Workspace {
         return;
       }
     }
+    const tab = this.tabs.find((item) => item.path === path);
+    if (tab) tab.companion = false;
     this.secondary = path;
     this.rememberFile(path);
     this.error = '';
@@ -210,6 +216,11 @@ export class Workspace {
     }
     if (this.secondary === path) this.secondary = '';
     delete this.secondaryScroll[path];
+  }
+  /** Retire the former companion tab while preserving tabs opened by the reader. */
+  closeCompanion(path: string) {
+    if (this.secondary !== path && this.tabs.some((tab) => tab.path === path && tab.companion))
+      this.close(path);
   }
   setScroll(path: string, y: number) {
     const tab = this.tabs.find((tab) => tab.path === path);
@@ -251,6 +262,7 @@ export class Workspace {
       tab.stamp = file.stamp;
       tab.revision++;
       tab.error = '';
+      tab.failedCompilationStamp = undefined;
       this.error = '';
       return true;
     } catch (error) {
@@ -258,7 +270,7 @@ export class Workspace {
       return false;
     }
   }
-  async refresh() {
+  async refresh({ retryFailed = false }: { retryFailed?: boolean } = {}) {
     const source = this.source;
     if (!source) return;
     this.treeRevision++;
@@ -269,10 +281,11 @@ export class Workspace {
       const tab = this.tabs.find((tab) => tab.path === path);
       if (!tab) continue;
       try {
-        if (tab.retryCompilation && isTypst(path)) {
-          traceStartupEvent('typst-refresh-retry');
-        } else if (!tab.retryCompilation && source.stamp) {
-          if ((await source.stamp(path)) === tab.stamp) {
+        const retry = tab.retryCompilation || (retryFailed && tab.compilationError);
+        if (retry && isTypst(path)) traceStartupEvent('typst-refresh-retry');
+        if (!retry && source.stamp) {
+          const previousAttempt = tab.failedCompilationStamp ?? tab.stamp;
+          if ((await source.stamp(path)) === previousAttempt) {
             tab.error = describeCompilationFailure(tab.compilationError, !!tab.bytes);
             continue;
           }
@@ -281,11 +294,12 @@ export class Workspace {
         const file = await this.readFile(source, path);
         if (source !== this.source || !this.tabs.includes(tab)) continue;
         // A failed compile after a successful one keeps the last PDF visible.
-        // The error banner explains the retained preview and refresh retries.
+        // Track the attempted inputs separately from the retained PDF.
         if (tab.bytes && file.compilationError && !file.bytes) {
           tab.error = describeCompilationFailure(file.compilationError, true);
           tab.compilationError = file.compilationError;
           tab.retryCompilation = file.retryCompilation;
+          tab.failedCompilationStamp = file.stamp;
           continue;
         }
         if (file.stamp !== tab.stamp || file.text !== tab.text || !!file.bytes !== !!tab.bytes) {
@@ -294,6 +308,7 @@ export class Workspace {
           tab.stamp = file.stamp;
           tab.revision++;
         }
+        tab.failedCompilationStamp = undefined;
         tab.error = describeCompilationFailure(file.compilationError, false);
         tab.compilationError = file.compilationError;
         tab.retryCompilation = file.retryCompilation;

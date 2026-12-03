@@ -1,6 +1,6 @@
 //! Discover user-installed LaTeX engines and compile documents.
 use crate::{
-  compile_log::{self, CompileOutcome},
+  compile_log::{self, CompileFailure, CompileOutcome},
   diagnostics,
   executables::{find_in_path, is_executable as executable},
   files, typst,
@@ -205,18 +205,21 @@ pub fn cancel_compile(path: Option<String>) -> bool {
           .as_ref()
           .is_none_or(|requested| requested == &compile.path) =>
       {
-        Some(compile.cancel.clone())
+        Some((compile.id, compile.cancel.clone()))
       }
       _ => None,
     }
   };
-  let Some(cancel) = cancel else {
+  let Some((id, cancel)) = cancel else {
     return false;
   };
   cancel.store(true, Ordering::Relaxed);
   let started = Instant::now();
   while started.elapsed() < Duration::from_secs(5) {
-    if lock_active().is_none() {
+    if lock_active()
+      .as_ref()
+      .is_none_or(|compile| compile.id != id)
+    {
       break;
     }
     thread::sleep(Duration::from_millis(20));
@@ -460,7 +463,11 @@ fn run_bibtex(
 }
 
 /// Compile a LaTeX entry point to an isolated temporary PDF.
-pub fn compile(path: String, engine: String, configured_path: String) -> Result<Vec<u8>, String> {
+pub fn compile(
+  path: String,
+  engine: String,
+  configured_path: String,
+) -> Result<Vec<u8>, CompileFailure> {
   compile_snapshot(path, engine, configured_path, None)
 }
 
@@ -470,7 +477,7 @@ pub fn compile_snapshot(
   engine: String,
   configured_path: String,
   draft: Option<String>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, CompileFailure> {
   compile_internal(CompileRequest {
     path,
     engine,
@@ -496,6 +503,7 @@ pub fn compile_preview(
     overlays,
     retain_sync: true,
   })
+  .map_err(CompileFailure::message)
 }
 
 struct CompileRequest {
@@ -507,7 +515,7 @@ struct CompileRequest {
   retain_sync: bool,
 }
 
-fn compile_internal(request: CompileRequest) -> Result<Vec<u8>, String> {
+fn compile_internal(request: CompileRequest) -> Result<Vec<u8>, CompileFailure> {
   let path = request.path.clone();
   let engine = request.engine.clone();
   // Acquire the compiler lock before replacing the log so a rejected concurrent
@@ -515,17 +523,25 @@ fn compile_internal(request: CompileRequest) -> Result<Vec<u8>, String> {
   let compiler = match COMPILER.try_lock() {
     Ok(guard) => guard,
     Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-    Err(TryLockError::WouldBlock) => return Err(compile_busy_error()),
+    Err(TryLockError::WouldBlock) => return Err(CompileFailure::Busy(compile_busy_error())),
   };
   let log_id = compile_log::begin(path, engine);
   let cancel = Arc::new(AtomicBool::new(false));
-  let result = compile_internal_impl(request, log_id, compiler, cancel.clone());
+  let result = compile_internal_impl(request, log_id, compiler, cancel.clone()).map_err(|error| {
+    if cancel.load(Ordering::Relaxed) {
+      CompileFailure::Cancelled(CANCELLED_ERROR.into())
+    } else {
+      CompileFailure::Failed(error)
+    }
+  });
   compile_log::finish(
     log_id,
     match &result {
       Ok(_) => CompileOutcome::Success,
-      Err(_) if cancel.load(Ordering::Relaxed) => CompileOutcome::Cancelled,
-      Err(error) => CompileOutcome::Failed(error.clone()),
+      Err(CompileFailure::Cancelled(_)) => CompileOutcome::Cancelled,
+      Err(CompileFailure::Failed(error) | CompileFailure::Busy(error)) => {
+        CompileOutcome::Failed(error.clone())
+      }
     },
   );
   result
@@ -1162,6 +1178,7 @@ mod tests {
       .unwrap();
       assert!(compile(name.clone(), engine.into(), binary)
         .unwrap_err()
+        .message()
         .contains("undefinedcommand"));
       fs::write(
         &document,
@@ -1205,6 +1222,7 @@ mod tests {
     assert_ne!(stamp(name.clone()).unwrap(), before);
     assert!(compile(name.clone(), "pdflatex".into(), binary)
       .unwrap_err()
+      .message()
       .contains("BibTeX failed"));
     fs::remove_file(&bibliography).unwrap();
     fs::remove_file(&style).unwrap();

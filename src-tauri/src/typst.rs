@@ -1,6 +1,6 @@
 //! Compile with the official Typst CLI.
 use crate::{
-  compile_log::{self, CompileOutcome},
+  compile_log::{self, CompileFailure, CompileOutcome},
   diagnostics, executables, files,
 };
 use std::{
@@ -124,13 +124,13 @@ pub(crate) fn wait_with_timeout(
   }
 }
 
-pub fn compile(path: String, configured_path: String) -> Result<Vec<u8>, String> {
+pub fn compile(path: String, configured_path: String) -> Result<Vec<u8>, CompileFailure> {
   let started = Instant::now();
   // Acquire the compiler lock before replacing the log so a rejected concurrent
   // compile leaves the active compile's log intact.
   let compiler = COMPILER
     .try_lock()
-    .map_err(|_| "Another Typst preview is compiling. Try opening this document again.")?;
+    .map_err(|_| CompileFailure::Busy("Another Typst preview is compiling. Try again.".into()))?;
   let log_id = compile_log::begin(path.clone(), "typst".into());
   let result = compile_impl(path, configured_path, log_id, compiler);
   compile_log::finish(
@@ -149,7 +149,7 @@ pub fn compile(path: String, configured_path: String) -> Result<Vec<u8>, String>
     started,
   );
   trace_typst_duration("compile-total", started);
-  result
+  result.map_err(CompileFailure::Failed)
 }
 
 fn diagnostic_stream(pipe: impl Read, log_id: u64) -> Result<Vec<u8>, String> {
@@ -341,6 +341,7 @@ mod tests {
     assert!(
       compile(path.clone(), custom_binary.to_string_lossy().into_owned())
         .unwrap_err()
+        .message()
         .contains("selected compiler ran")
     );
     let original = stamp(path.clone()).unwrap();
@@ -349,6 +350,7 @@ mod tests {
     fs::remove_file(&part).unwrap();
     assert!(compile(path.clone(), String::new())
       .unwrap_err()
+      .message()
       .contains("part.typ"));
   }
 }

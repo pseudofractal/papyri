@@ -2,7 +2,7 @@
 
 Open `.pdf` or `.typ` files with `papyri path/to/document`, the file picker, the explorer, or a link from another document. They share tabs, split view, keyboard shortcuts, and live refresh with Markdown. The viewer remains read-only. A Typst preview compiles into memory and never writes a PDF beside the source.
 
-Papyri remembers recently opened folders locally. The command palette shows up to ten recent projects in its All and Recent filters, and typing `~` filters directly to them. Selecting one switches the explorer and workspace scope and reopens the last document used from that folder when it is still available. The palette's segmented scope control switches between the current folder, its parent, and the workspace folder without a dropdown. Recent folders are stored only in the local application profile.
+Papyri remembers recently opened folders locally. The command palette shows up to ten recent projects in its All and Recent filters, and typing `~` filters directly to them. Selecting one switches the explorer and workspace scope and reopens the last active document from that project when it is still available. Opening a nested document keeps the selected project folder as the explorer and search root. The palette's segmented scope control switches between the current folder, its parent, and the workspace folder without a dropdown. Recent folders are stored only in the local application profile.
 
 The desktop app also opens `.tex` entry points, compiles them locally and previews the resulting PDF. When compilation or PDF rendering fails, Papyri shows the source with syntax highlighting and an explanation. The static web build shows Typst and LaTeX source; use an exported PDF for the compiled output.
 
@@ -24,7 +24,7 @@ Typst's embedded fonts are available offline. Additional fonts can be placed in 
 
 Typst runs directly with the current user's permissions on every platform. It can read files and access the network according to Typst's normal behavior. A private temporary output directory holds the PDF and dependency metadata and is removed afterward. Compilation is limited to one job at a time and 30 seconds elapsed time, with a 64 MiB PDF output limit.
 
-Foreground polling checks the entry point and local dependencies reported by the last successful compilation. Changes to imported source, images, or bibliography trigger recompilation. On syntax errors, missing imports, or timeouts, the tab shows source and compiler diagnostics; it returns to the PDF when compilation succeeds. Changes to package caches, fonts, and newly referenced dependencies may require changing the entry point or reopening it. Polling is paused while the app is hidden.
+Foreground polling checks the entry point and local dependencies reported by the last successful compilation. Changes to imported source, images, or bibliography trigger recompilation. On syntax errors, missing imports, or timeouts, the tab keeps the last successful PDF if available and shows compiler diagnostics. Failed and cancelled builds wait for an input change or an explicit refresh before retrying. Changes to package caches, fonts, and newly referenced dependencies may require changing the entry point or reopening it. Polling is paused while the app is hidden.
 
 ## LaTeX
 
@@ -38,7 +38,7 @@ Compilation runs directly on every platform with the current user's permissions.
 
 ## Compilation log
 
-In the desktop app, when a LaTeX or Typst document is open, the **Log** button at the bottom of the window opens the most recent compilation. The floating log dims the workspace, shows the current phase and page progress, and retains up to 400 lines of the newest compiler output for copying. Typst compilations report a single-pass progress state instead of page counts. A new compilation from either engine replaces the previous log. The window defaults to 70% width and 60% height, follows the command palette's UI-scale handling, and is capped by the same maximum dimensions as the palette; both percentages are configurable under Settings → Compilers.
+In the desktop app, when a LaTeX or Typst document is open, the **Log** button at the bottom of the window opens the most recent compilation for the current document. The floating log dims the workspace, shows the current phase and page progress, and retains up to 400 lines of the newest compiler output for copying. Typst compilations report a single-pass progress state instead of page counts. Papyri keeps the latest log for up to eight recently compiled documents during the current app session. The window defaults to 70% width and 60% height, follows the command palette's UI-scale handling, and is capped by the same maximum dimensions as the palette; both percentages are configurable under Settings → Compilers.
 
 ## Static web build
 
