@@ -20,6 +20,9 @@ export const MIN_PALETTE_MAX_WIDTH = 320;
 export const MAX_PALETTE_MAX_WIDTH = 2000;
 export const MIN_PALETTE_MAX_HEIGHT = 240;
 export const MAX_PALETTE_MAX_HEIGHT = 1600;
+export const DEFAULT_MATH_POPOVER_SCALE = 100;
+export const MIN_MATH_POPOVER_SCALE = 70;
+export const MAX_MATH_POPOVER_SCALE = 200;
 export const NARROW_VIEWPORT = 760;
 export const MAX_SCROLL_POSITION = 100_000_000;
 export type ZoomTarget = 'document' | 'ui';
@@ -106,6 +109,9 @@ export function clampPalettePercent(value: number): number {
 }
 export function clampPaletteMaxWidth(value: number): number {
   return Math.max(MIN_PALETTE_MAX_WIDTH, Math.min(MAX_PALETTE_MAX_WIDTH, Math.round(value)));
+}
+export function clampMathPopoverScale(value: number): number {
+  return Math.max(MIN_MATH_POPOVER_SCALE, Math.min(MAX_MATH_POPOVER_SCALE, Math.round(value)));
 }
 export function clampPaletteMaxHeight(value: number): number {
   return Math.max(MIN_PALETTE_MAX_HEIGHT, Math.min(MAX_PALETTE_MAX_HEIGHT, Math.round(value)));

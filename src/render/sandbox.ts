@@ -104,6 +104,65 @@ export async function buildFrame(
   }).replace(/</g, '\\u003c');
   return `<!doctype html><html lang="en" data-theme="${prefs.theme}" style="background:${prefs.theme === 'latte' ? '#eff1f5' : '#1e1e2e'};color-scheme:${prefs.theme === 'latte' ? 'light' : 'dark'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${framePolicy(prefs.network)}"><style>${css.replace(/<\/style/gi, '<\\/style')}</style></head><body><main id="document"></main><script id="payload" type="application/json">${data}</script><script nonce="${nonce}">${script.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
 }
+/** Isolated opaque-origin frame for the inline editor math preview box. */
+export async function buildMathPreviewFrame(
+  theme: 'mocha' | 'latte',
+  mathFont: string,
+  channel: string,
+): Promise<string> {
+  const [, css] = await loadRuntime();
+  const nonce = frameNonce();
+  const policy =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none';";
+  const payload = JSON.stringify({ channel, theme, mathFont }).replace(/</g, '\\u003c');
+  const frameCss = `
+    :root { --text: #cdd6f4; --muted: #a6adc8; --math-font: ''; }
+    :root[data-theme='latte'] { --text: #4c4f69; --muted: #6c6f85; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: transparent; color: var(--text); overflow: hidden; }
+    body { padding: 6px 12px; font-size: 15px; line-height: 1.4; }
+    #math { min-height: 24px; width: max-content; display: flex; align-items: center; }
+    #math.display { justify-content: center; padding: 4px 0; }
+    #math.inline { justify-content: flex-start; }
+    #math .katex-display { margin: 0; }
+    #math .katex { font-size: 1.08em; }
+    #math svg { display: block; max-width: 100%; height: auto; }
+    #math.has-math-font .katex, #math.has-math-font .katex .mathnormal, #math.has-math-font .katex .mathrm, #math.has-math-font .katex .mathbf, #math.has-math-font .katex .mathit { font-family: var(--math-font), KaTeX_Main, serif; }
+  `;
+  const frameScript = `
+    (() => {
+      const init = JSON.parse(document.getElementById('payload').textContent);
+      const channel = init.channel;
+      const target = document.getElementById('math');
+      const reportSize = () => {
+        const height = Math.ceil(Math.max(target.scrollHeight + 12, document.body.scrollHeight));
+        const width = Math.ceil(target.scrollWidth + 24);
+        parent.postMessage({ channel, type: 'size', width, height }, '*');
+      };
+      const applyTheme = (theme, mathFont) => {
+        document.documentElement.dataset.theme = theme === 'latte' ? 'latte' : 'mocha';
+        document.documentElement.style.colorScheme = theme === 'latte' ? 'light' : 'dark';
+        target.style.setProperty('--math-font', mathFont || '');
+        target.classList.toggle('has-math-font', Boolean(mathFont));
+      };
+      applyTheme(init.theme, init.mathFont);
+      window.addEventListener('message', (event) => {
+        const message = event.data;
+        if (!message || message.channel !== channel) return;
+        if (message.type === 'render') {
+          applyTheme(message.theme, message.mathFont);
+          target.classList.toggle('display', Boolean(message.display));
+          target.classList.toggle('inline', !message.display);
+          target.innerHTML = typeof message.html === 'string' ? message.html : '';
+          requestAnimationFrame(reportSize);
+        }
+      });
+      if (typeof ResizeObserver !== 'undefined') new ResizeObserver(reportSize).observe(target);
+      parent.postMessage({ channel, type: 'ready' }, '*');
+    })();
+  `;
+  return `<!doctype html><html lang="en" data-theme="${theme}" style="color-scheme:${theme === 'latte' ? 'light' : 'dark'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${css.replace(/<\/style/gi, '<\\/style')}${frameCss}</style></head><body><div id="math" class="inline"></div><script id="payload" type="application/json">${payload}</script><script nonce="${nonce}">${frameScript.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
+}
 function frameNonce(): string {
   const native = '__TAURI_INTERNALS__' in window;
   const candidate =

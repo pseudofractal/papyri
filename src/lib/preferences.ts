@@ -4,12 +4,14 @@ import {
   clampBrowserWidth,
   clampPalettePercent,
   clampPaletteMaxWidth,
+  clampMathPopoverScale,
   clampPaletteMaxHeight,
   DEFAULT_BROWSER_WIDTH,
   DEFAULT_BROWSER_URL,
   DEFAULT_PALETTE_WIDTH_PERCENT,
   DEFAULT_PALETTE_HEIGHT_PERCENT,
   DEFAULT_PALETTE_MAX_WIDTH,
+  DEFAULT_MATH_POPOVER_SCALE,
   DEFAULT_PALETTE_MAX_HEIGHT,
   DEFAULT_SIDEBAR_WIDTH,
   MAX_PDF_ZOOM,
@@ -42,8 +44,11 @@ export const defaults: Preferences = {
   textFont: 'system-ui, sans-serif',
   codeFont: 'ui-monospace, monospace',
   mathFont: '',
+  editorMathPreview: true,
+  mathPopoverScale: DEFAULT_MATH_POPOVER_SCALE,
   delimiters: [
     { left: '$$', right: '$$', display: true },
+    { left: '$', right: '$', display: false },
     { left: '\\[', right: '\\]', display: true },
     { left: '\\(', right: '\\)', display: false },
     { left: '[', right: ']', display: true },
@@ -178,6 +183,10 @@ export function loadPreferences(): Preferences {
       textFont: loadFont(stored.textFont, defaults.textFont),
       codeFont: loadFont(stored.codeFont, defaults.codeFont),
       mathFont: loadFont(stored.mathFont, defaults.mathFont, true),
+      editorMathPreview: stored.editorMathPreview !== false,
+      mathPopoverScale: Number.isFinite(stored.mathPopoverScale)
+        ? clampMathPopoverScale(stored.mathPopoverScale)
+        : DEFAULT_MATH_POPOVER_SCALE,
       delimiters: migrateDelimiters(stored),
     };
   } catch {
@@ -275,6 +284,13 @@ export function mergePreferences(
         break;
       case 'mathFont':
         next.mathFont = validateFontFamily(value, 'mathFont', true);
+        break;
+      case 'mathPopoverScale':
+        next.mathPopoverScale = clampMathPopoverScale(finitePreference(value, 'mathPopoverScale'));
+        break;
+      case 'editorMathPreview':
+        if (typeof value !== 'boolean') throw new Error('`editorMathPreview` must be a boolean.');
+        next.editorMathPreview = value;
         break;
       case 'languageServerPaths': {
         if (!value || typeof value !== 'object' || Array.isArray(value))

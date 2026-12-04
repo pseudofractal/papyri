@@ -7,9 +7,11 @@
     Decoration,
     EditorView,
     keymap,
+    showTooltip,
     tooltips,
     WidgetType,
     type DecorationSet,
+    type TooltipView,
   } from '@codemirror/view';
   import {
     HighlightStyle,
@@ -47,7 +49,9 @@
   import { dirname } from '../lib/paths';
   import { desktop } from '../lib/sources';
   import BuildFailureCard from './BuildFailureCard.svelte';
+  import MathPreviewBox from './MathPreviewBox.svelte';
   import type { BuildFailure } from '../lib/build-diagnostics';
+  import { findPreviewableMathAtCursor, type ActiveMathSpan } from '../lib/editor-math';
   import type { Delimiter } from '../lib/types';
 
   let {
@@ -64,6 +68,11 @@
     onstatus,
     ondiagnostics,
     buildFailure = null,
+    mathPreviewEnabled = false,
+    theme = 'mocha',
+    mathFont = '',
+    mathPopoverScale = 100,
+    typstPath = '',
   }: {
     path: string;
     language: EditorLanguage;
@@ -78,6 +87,11 @@
     onstatus?: (message: string) => void;
     ondiagnostics?: (diagnostics: LspDiagnostic[]) => void;
     buildFailure?: BuildFailure | null;
+    mathPreviewEnabled?: boolean;
+    theme?: 'mocha' | 'latte';
+    mathFont?: string;
+    mathPopoverScale?: number;
+    typstPath?: string;
   } = $props();
 
   interface BuildWidgetPayload {
@@ -151,9 +165,142 @@
     provide: (field) => EditorView.decorations.from(field),
   });
 
+  // `null` removes the popover; `{ span: null }` keeps it mounted but hidden, so the
+  // preview frame survives moving the cursor in and out of math.
+  interface MathPopoverState {
+    span: ActiveMathSpan | null;
+  }
+  const setMathPopover = StateEffect.define<MathPopoverState | null>();
+  // Span positions follow edits until the Svelte-side span catches up on the next render.
+  const mathPopoverField = StateField.define<MathPopoverState | null>({
+    create: () => null,
+    update(popover, transaction) {
+      let next = popover;
+      if (next?.span && transaction.docChanged) {
+        const span = next.span;
+        next = {
+          span: {
+            ...span,
+            from: transaction.changes.mapPos(span.from, 1),
+            to: transaction.changes.mapPos(span.to, -1),
+          },
+        };
+      }
+      for (const effect of transaction.effects) {
+        if (effect.is(setMathPopover)) next = effect.value;
+      }
+      return next;
+    },
+  });
+
   let container: HTMLDivElement;
   let editorView: EditorView | undefined;
   let navigating = false;
+  let activeMath = $state<ActiveMathSpan | null>(null);
+  let hoverMath = $state<ActiveMathSpan | null>(null);
+  const popoverSpan = $derived(mathPreviewEnabled ? (hoverMath ?? activeMath) : null);
+
+  // One stable factory: CodeMirror reuses the mounted preview (and its iframe) across
+  // position and span changes only while this function identity stays the same.
+  function createMathPopover(): TooltipView {
+    const dom = document.createElement('div');
+    dom.className = 'editor-math-popover-host';
+    const instance = mount(MathPreviewBox, {
+      target: dom,
+      props: {
+        get span() {
+          return popoverSpan;
+        },
+        get path() {
+          return path;
+        },
+        get theme() {
+          return theme;
+        },
+        get mathFont() {
+          return mathFont;
+        },
+        get scale() {
+          return mathPopoverScale;
+        },
+        get onlayout() {
+          return () => editorView?.requestMeasure();
+        },
+        get typstPath() {
+          return typstPath;
+        },
+      },
+    });
+    return {
+      dom,
+      destroy() {
+        void unmount(instance);
+      },
+    };
+  }
+
+  // Anchored at the start of the formula's last line so the card sits below the formula
+  // and never covers the line being typed. The left edge follows the line's left margin.
+  const mathPopoverTooltip = showTooltip.compute([mathPopoverField], (state) => {
+    const popover = state.field(mathPopoverField);
+    if (!popover) return null;
+    const anchorPosition = popover.span ? popover.span.to : state.selection.main.head;
+    return {
+      pos: state.doc.lineAt(anchorPosition).from,
+      above: false,
+      // Keep the card under the formula even when it is tall; flipping above hides the pointer.
+      strictSide: true,
+      resize: false,
+      create: createMathPopover,
+    };
+  });
+
+  function sameMathSpan(a: ActiveMathSpan | null, b: ActiveMathSpan | null): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return (
+      a.language === b.language &&
+      a.source === b.source &&
+      a.display === b.display &&
+      a.from === b.from &&
+      a.to === b.to &&
+      a.closed === b.closed &&
+      a.environment === b.environment
+    );
+  }
+
+  function syncActiveMath(state: EditorState) {
+    if (!mathPreviewEnabled) {
+      if (activeMath !== null) activeMath = null;
+      return;
+    }
+    const next = findPreviewableMathAtCursor(
+      state.doc.toString(),
+      state.selection.main.head,
+      language,
+      delimiters,
+    );
+    if (!sameMathSpan(activeMath, next)) activeMath = next;
+  }
+
+  $effect(() => {
+    const enabled = mathPreviewEnabled;
+    void delimiters;
+    if (!enabled) {
+      activeMath = null;
+      return;
+    }
+    if (editorView) syncActiveMath(editorView.state);
+  });
+
+  $effect(() => {
+    const span = popoverSpan;
+    if (!editorView) return;
+    editorView.dispatch({
+      effects: setMathPopover.of(mathPreviewEnabled ? { span } : null),
+    });
+  });
+
   $effect(() => {
     const failure = buildFailure;
     if (!editorView) return;
@@ -501,6 +648,8 @@
             },
           }),
           completionSettings.of(completionExtensions()),
+          mathPopoverField,
+          mathPopoverTooltip,
           EditorView.lineWrapping,
           languageSupport,
           syntaxHighlighting(highlighting),
@@ -516,9 +665,29 @@
                 reportPosition(view);
               return false;
             },
+            mousemove(event, view) {
+              if (!mathPreviewEnabled) return false;
+              const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
+              const hovered =
+                position === null
+                  ? null
+                  : findPreviewableMathAtCursor(
+                      view.state.doc.toString(),
+                      position,
+                      language,
+                      delimiters,
+                    );
+              if (!sameMathSpan(hoverMath, hovered)) hoverMath = hovered;
+              return false;
+            },
+            mouseleave() {
+              hoverMath = null;
+              return false;
+            },
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) onchange(update.state.doc.toString());
+            if (update.docChanged || update.selectionSet) syncActiveMath(update.state);
             if (update.selectionSet && !update.docChanged && !navigating && update.view.hasFocus) {
               reportPosition(update.view);
             }
@@ -528,6 +697,7 @@
       }),
     });
     editorView = view;
+    syncActiveMath(view.state);
     view.dispatch({
       effects: setBuildFailure.of(
         buildFailure
@@ -615,6 +785,13 @@
 </div>
 
 <style>
+  /* The tooltip element is the popover host itself, so CodeMirror's border, fill and shadow
+     would stack under the card's own edges. */
+  .source-editor :global(.cm-tooltip.editor-math-popover-host) {
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
   .source-editor {
     --editor-syntax-mauve: #cba6f7;
     --editor-syntax-green: #a6e3a1;

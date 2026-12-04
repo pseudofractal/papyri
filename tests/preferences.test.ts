@@ -176,6 +176,15 @@ describe('preference updates', () => {
     ).toThrow('Duplicate opening delimiter');
   });
 
+  it('defaults editor math preview to enabled and validates boolean updates', () => {
+    expect(defaults.editorMathPreview).toBe(true);
+    const disabled = mergePreferences(structuredClone(defaults), { editorMathPreview: false });
+    expect(disabled.editorMathPreview).toBe(false);
+    expect(() => mergePreferences(structuredClone(defaults), { editorMathPreview: 'yes' })).toThrow(
+      'boolean',
+    );
+  });
+
   it('rejects unknown keys, invalid types, and unknown engines', () => {
     expect(() => mergePreferences(structuredClone(defaults), { unknown: true })).toThrow(
       'Unknown preference',

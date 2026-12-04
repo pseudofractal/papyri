@@ -59,6 +59,8 @@ export interface Preferences {
   textFont: string;
   codeFont: string;
   mathFont: string;
+  editorMathPreview: boolean;
+  mathPopoverScale: number;
   delimiters: Delimiter[];
 }
 export type LatexEngine = 'lualatex' | 'pdflatex' | 'xelatex';

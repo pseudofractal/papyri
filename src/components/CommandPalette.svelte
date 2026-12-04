@@ -39,6 +39,7 @@
     Clock,
     ArrowLeftRight,
     SpellCheck,
+    Braces,
   } from '@lucide/svelte';
   import { openDialog } from '../lib/dialog';
   import FileIcon from './FileIcon.svelte';
@@ -85,6 +86,7 @@
   type IconComponent = typeof FileText;
   const commandIcons: Record<string, typeof FileText> = {
     'open-file': FileText,
+    'editor-math-preview': Braces,
     'open-folder': FolderOpen,
     'import-folder': Upload,
     parent: FolderUp,

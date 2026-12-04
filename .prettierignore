@@ -16,3 +16,6 @@ public/pdf.css
 public/pdf-licenses/
 
 src/assets/latex-completions
+
+# Manual fixtures intentionally contain unclosed math that Prettier would "repair".
+tests/manual/

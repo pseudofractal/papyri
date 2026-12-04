@@ -6,10 +6,13 @@
   import ZoomControls from './ZoomControls.svelte';
   import {
     changeZoom,
+    clampMathPopoverScale,
     clampPaletteMaxHeight,
     clampPaletteMaxWidth,
     clampPalettePercent,
+    MAX_MATH_POPOVER_SCALE,
     MAX_PALETTE_MAX_HEIGHT,
+    MIN_MATH_POPOVER_SCALE,
     MAX_PALETTE_MAX_WIDTH,
     MAX_PALETTE_PERCENT,
     MAX_PDF_ZOOM,
@@ -134,6 +137,10 @@
       key,
       key === 'paletteMaxWidth' ? clampPaletteMaxWidth(number) : clampPaletteMaxHeight(number),
     );
+  }
+  function updateMathPopoverScale(value: string) {
+    const number = Number(value);
+    if (Number.isFinite(number)) setPreference('mathPopoverScale', clampMathPopoverScale(number));
   }
   function activateTab(id: SettingsTab) {
     activeTab = id;
@@ -396,6 +403,35 @@
           documents you know.
         </p>
         <h3><Braces size={18} /> Mathematics</h3>
+        <label class="setting-row"
+          ><span
+            >Editor math preview<small
+              >Show a rendered math box above the editor while typing equations with live preview
+              hidden.</small
+            ></span
+          ><input
+            class="toggle toggle-sm"
+            type="checkbox"
+            checked={preferences.editorMathPreview}
+            onchange={(event) => setPreference('editorMathPreview', event.currentTarget.checked)}
+          /></label
+        >
+        <label class="setting-row"
+          ><span
+            >Math popover size<small
+              >Scale the formula card in the source editor. 100% is the default.</small
+            ></span
+          ><input
+            class="input input-sm numeric-input"
+            type="number"
+            min={MIN_MATH_POPOVER_SCALE}
+            max={MAX_MATH_POPOVER_SCALE}
+            step="5"
+            aria-label="Math popover size in percent"
+            value={preferences.mathPopoverScale}
+            onchange={(event) => updateMathPopoverScale(event.currentTarget.value)}
+          /></label
+        >
         <p class="hint">
           Add as many inline or display pairs as you need. Display pairs work together, including
           equations with blank lines. Bare [ … ] works as a standalone block containing TeX

@@ -6,6 +6,8 @@ export function mayContainMath(text: string, delimiters: Delimiter[]): boolean {
     if (display && left === '[' && right === ']')
       return /(?:^|\n)[\t ]*\[(?:[\t ]|\\|$)/.test(text);
     const start = text.indexOf(left);
+    // A lone `$` that is really the first half of `$$` belongs to the display delimiter.
+    if (left === '$' && text[start + 1] === '$') return false;
     return start !== -1 && text.indexOf(right, start + left.length) !== -1;
   });
 }

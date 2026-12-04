@@ -7,6 +7,7 @@ import {
   isInMath,
   toCodeMirrorSnippet,
 } from '../src/lib/latex-completions';
+import { defaults } from '../src/lib/preferences';
 import type { Delimiter } from '../src/lib/types';
 import type { LatexProjectMetadata } from '../src/lib/latex-project';
 
@@ -212,8 +213,11 @@ describe('LaTeX completion data', () => {
   });
 
   it('honors the configured delimiters instead of always accepting dollars', async () => {
+    const withoutDollars: Delimiter[] = defaults.delimiters.filter(
+      (delimiter) => delimiter.left !== '$',
+    );
     const dollars: Delimiter[] = [{ left: '$', right: '$', display: false }];
-    expect(await labels('markdown', '$\\fra')).toEqual([]);
+    expect(await labels('markdown', '$\\fra', undefined, withoutDollars)).toEqual([]);
     expect(await labels('markdown', '$\\fra', undefined, dollars)).toContainEqual(
       expect.stringMatching(/^\\frac/),
     );
