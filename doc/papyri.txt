@@ -43,7 +43,8 @@ All options are optional:
   follow          boolean  Reveal the cursor line. Default true.
   follow_insert   boolean  Reveal while typing in insert mode. Default false.
   debounce_ms     number   Coalesce updates and reveals, 0-5000. Default 120.
-  launch          boolean  Launch Papyri when the socket is absent. Default false.
+  launch          boolean  Let explicit commands launch Papyri when the socket is absent.
+                           Buffer-entry auto-attach never launches. Default false.
   launch_timeout  number   Launch wait in milliseconds, 100-60000. Default 15000.
   decorationless  boolean  Hide Papyri chrome when connecting. Default true.
   takeover        string   "prompt", "always", or "never". Default "prompt".
@@ -78,7 +79,9 @@ expects `preview.attach`; an older Papyri build gets a warning.
     Subcommands: open, root, toggle, close, detach, reveal, follow,
     scroll-sync, tabs, outline, search, zoom, theme, decorationless,
     live, takeover, start, refresh, status, focus, quit, raw, help.
-    Unknown names are sent as raw control methods.
+    Unknown names are sent as raw control methods. A plain word that is not a
+    subcommand (no dot or hyphen) also shows a warning, since it is likely a typo;
+    use :Papyri raw NAME to send it without the warning.
 
   :Papyri open [path]       Attach the current Markdown or Typst buffer, or
                             open a path.

@@ -115,7 +115,9 @@ updates are tracked through `nvim-plugin`.
 
 Start Papyri separately, then use `:Papyri open` to attach a saved Markdown or
 Typst buffer. Set `auto_attach = true` to attach on buffer entry and
-`launch = true` to allow the plugin to start Papyri when it is not running.
+`launch = true` to allow explicit commands such as `:Papyri open` and
+`:Papyri start` to start Papyri when it is not running. Automatic attaches never
+launch a window.
 
 ## How it works
 
@@ -126,8 +128,9 @@ Typst buffer. Set `auto_attach = true` to attach on buffer entry and
   streams modified `.typ` buffers as overlays and registers newly opened chapters
   for reveal. Switching between chapters
   in the same project keeps one preview.
-- With `launch = true`, an attach can launch Papyri with decorationless mode on
-  and waits up to `launch_timeout` for its control socket.
+- With `launch = true`, an explicit attach can launch Papyri with decorationless
+  mode on and waits up to `launch_timeout` for its control socket. Buffer-entry
+  auto-attach only connects to a Papyri that is already running.
 - Unsaved buffer text is streamed to Papyri as a preview-only overlay. It never
   touches disk and never opens Papyri's own editor.
 - Moving the cursor reveals the matching block in the preview. Insert mode
@@ -210,32 +213,32 @@ Use a function for anything more involved; it runs inside the Neovim process.
 
 Use `:Papyri <subcommand>`.
 
-| Command                              | Behaviour                                                       |
-| ------------------------------------ | --------------------------------------------------------------- |
-| `:Papyri open [path]`                | Attach the current Markdown/Typst buffer or open a path.        |
-| `:Papyri root`                       | Preview the current Typst buffer instead of its `main.typ`.     |
-| `:Papyri toggle`                     | Open or close the companion preview.                            |
-| `:Papyri close`                      | Detach and close the companion tab.                             |
-| `:Papyri detach`                     | Release text ownership but leave the tab open.                  |
-| `:Papyri reveal`                     | Reveal the cursor line now.                                     |
-| `:Papyri follow [on/off]`            | Toggle or set cursor following.                                 |
-| `:Papyri scroll-sync [on/off]`       | Toggle Markdown viewport mirroring.                             |
-| `:Papyri tabs`                       | Pick a Papyri tab.                                              |
-| `:Papyri outline`                    | Pick a heading from the active document.                        |
-| `:Papyri search [query]`             | Search; uses the visual selection or prompts when empty.        |
-| `:Papyri zoom [in/out/reset/N]`      | Set document zoom.                                              |
-| `:Papyri theme [latte/mocha/toggle]` | Change the Papyri theme.                                        |
-| `:Papyri decorationless [on/off]`    | Toggle decoration-less mode.                                    |
-| `:Papyri live [on/off]`              | Toggle the Typst live pane.                                     |
-| `:Papyri takeover`                   | Force an attachment takeover for the current buffer.            |
-| `:Papyri start`                      | Connect, or launch if enabled, without opening a document.      |
-| `:Papyri refresh`                    | Ask Papyri to refresh the active document.                      |
-| `:Papyri status`                     | Show connection and attachment state.                           |
-| `:Papyri focus`                      | Raise the Papyri window.                                        |
-| `:Papyri quit`                       | Quit Papyri.                                                    |
-| `:Papyri raw METHOD [json]`          | Send a raw control method.                                      |
-| `:Papyri help`                       | Print the subcommand list.                                      |
-| `:Papyri <method> [json]`            | Send a raw control method, e.g. `:Papyri scroll.by {"dy":200}`. |
+| Command                              | Behaviour                                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `:Papyri open [path]`                | Attach the current Markdown/Typst buffer or open a path.                                          |
+| `:Papyri root`                       | Preview the current Typst buffer instead of its `main.typ`.                                       |
+| `:Papyri toggle`                     | Open or close the companion preview.                                                              |
+| `:Papyri close`                      | Detach and close the companion tab.                                                               |
+| `:Papyri detach`                     | Release text ownership but leave the tab open.                                                    |
+| `:Papyri reveal`                     | Reveal the cursor line now.                                                                       |
+| `:Papyri follow [on/off]`            | Toggle or set cursor following.                                                                   |
+| `:Papyri scroll-sync [on/off]`       | Toggle Markdown viewport mirroring.                                                               |
+| `:Papyri tabs`                       | Pick a Papyri tab.                                                                                |
+| `:Papyri outline`                    | Pick a heading from the active document.                                                          |
+| `:Papyri search [query]`             | Search; uses the visual selection or prompts when empty.                                          |
+| `:Papyri zoom [in/out/reset/N]`      | Set document zoom.                                                                                |
+| `:Papyri theme [latte/mocha/toggle]` | Change the Papyri theme.                                                                          |
+| `:Papyri decorationless [on/off]`    | Toggle decoration-less mode.                                                                      |
+| `:Papyri live [on/off]`              | Toggle the Typst live pane.                                                                       |
+| `:Papyri takeover`                   | Force an attachment takeover for the current buffer.                                              |
+| `:Papyri start`                      | Connect, or launch if enabled, without opening a document.                                        |
+| `:Papyri refresh`                    | Ask Papyri to refresh the active document.                                                        |
+| `:Papyri status`                     | Show connection and attachment state.                                                             |
+| `:Papyri focus`                      | Raise the Papyri window.                                                                          |
+| `:Papyri quit`                       | Quit Papyri.                                                                                      |
+| `:Papyri raw METHOD [json]`          | Send a raw control method.                                                                        |
+| `:Papyri help`                       | Print the subcommand list.                                                                        |
+| `:Papyri <method> [json]`            | Send a raw control method, e.g. `:Papyri scroll.by {"dy":200}`. A plain unknown word warns first. |
 
 There are no default keymaps. A suggested mapping:
 

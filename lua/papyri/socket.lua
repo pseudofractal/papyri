@@ -4,8 +4,11 @@ local timer = require('papyri.timer')
 
 local M = {}
 
+-- Largest single NDJSON line the desktop may send, matching its control-socket read limit.
 local MAX_LINE_BYTES = 32 * 1024 * 1024
 local RECONNECT_DELAY_MS = 1000
+local DEFAULT_REQUEST_TIMEOUT_MS = 15000
+local DEFAULT_MAX_REQUEST_BYTES = 32 * 1024 * 1024
 
 local function safe_call(self, callback, ...)
   if type(callback) ~= 'function' then
@@ -42,8 +45,8 @@ function M.new(options)
     on_state = nil,
     reconnect = true,
     reconnect_timer = nil,
-    request_timeout_ms = options.request_timeout_ms or 15000,
-    max_request_bytes = options.max_request_bytes or 32 * 1024 * 1024,
+    request_timeout_ms = options.request_timeout_ms or DEFAULT_REQUEST_TIMEOUT_MS,
+    max_request_bytes = options.max_request_bytes or DEFAULT_MAX_REQUEST_BYTES,
   }, Socket)
 end
 

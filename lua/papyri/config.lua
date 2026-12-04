@@ -1,4 +1,6 @@
 --- Plugin defaults and validation. Arrays are replaced, not index-merged.
+local constants = require('papyri.constants')
+
 local M = {}
 
 M.defaults = {
@@ -7,7 +9,7 @@ M.defaults = {
   follow_insert = false,
   debounce_ms = 120,
   launch = false,
-  launch_timeout = 15000,
+  launch_timeout = constants.DEFAULT_LAUNCH_TIMEOUT_MS,
   decorationless = true,
   takeover = 'prompt',
   papyri = 'papyri',
@@ -21,8 +23,7 @@ M.defaults = {
   scroll_sync = true,
   scroll_debounce_ms = 80,
   max_bytes = 8 * 1024 * 1024,
-  -- Keep in sync with MAX_ATTACHMENT_REQUEST_BYTES and MAX_REQUEST_BYTES.
-  max_request_bytes = 31 * 1024 * 1024,
+  max_request_bytes = constants.DEFAULT_MAX_REQUEST_BYTES,
   notify = true,
 }
 
@@ -73,10 +74,16 @@ function M.merge(opts)
   end
   if
     type(config.launch_timeout) ~= 'number'
-    or config.launch_timeout < 100
-    or config.launch_timeout > 60000
+    or config.launch_timeout < constants.MIN_LAUNCH_TIMEOUT_MS
+    or config.launch_timeout > constants.MAX_LAUNCH_TIMEOUT_MS
   then
-    fail('`launch_timeout` must be between 100 and 60000 milliseconds')
+    fail(
+      '`launch_timeout` must be between '
+        .. constants.MIN_LAUNCH_TIMEOUT_MS
+        .. ' and '
+        .. constants.MAX_LAUNCH_TIMEOUT_MS
+        .. ' milliseconds'
+    )
   end
   if type(config.decorationless) ~= 'boolean' then
     fail('`decorationless` must be a boolean')
@@ -87,22 +94,25 @@ function M.merge(opts)
   if
     type(config.debounce_ms) ~= 'number'
     or config.debounce_ms < 0
-    or config.debounce_ms > 5000
+    or config.debounce_ms > constants.MAX_DEBOUNCE_MS
   then
-    fail('`debounce_ms` must be between 0 and 5000')
+    fail('`debounce_ms` must be between 0 and ' .. constants.MAX_DEBOUNCE_MS)
   end
   if
     type(config.scroll_debounce_ms) ~= 'number'
     or config.scroll_debounce_ms < 0
-    or config.scroll_debounce_ms > 5000
+    or config.scroll_debounce_ms > constants.MAX_DEBOUNCE_MS
   then
-    fail('`scroll_debounce_ms` must be between 0 and 5000')
+    fail('`scroll_debounce_ms` must be between 0 and ' .. constants.MAX_DEBOUNCE_MS)
   end
   if type(config.max_bytes) ~= 'number' or config.max_bytes < 1 then
     fail('`max_bytes` must be a positive number')
   end
-  if type(config.max_request_bytes) ~= 'number' or config.max_request_bytes < 1024 then
-    fail('`max_request_bytes` must be at least 1024')
+  if
+    type(config.max_request_bytes) ~= 'number'
+    or config.max_request_bytes < constants.MIN_MAX_REQUEST_BYTES
+  then
+    fail('`max_request_bytes` must be at least ' .. constants.MIN_MAX_REQUEST_BYTES)
   end
   if type(config.papyri) ~= 'string' or config.papyri == '' then
     fail('`papyri` must be the executable name or path')

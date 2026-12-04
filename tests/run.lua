@@ -36,6 +36,30 @@ local function test(name, callback)
   table.insert(tests, { name = name, callback = callback })
 end
 
+--- Whether any notification so far contains `text`.
+local function has_message(text)
+  for _, message in ipairs(messages) do
+    if message.message:find(text, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+local function wait_for_message(text, label)
+  wait_until(function()
+    return has_message(text)
+  end, label)
+end
+
+--- Configure the preview for a test. Tests run without launching Papyri, without
+--- notifications, and without debouncing unless a case overrides them.
+local function setup_papyri(options)
+  papyri.setup(
+    vim.tbl_extend('force', { launch = false, notify = false, debounce_ms = 0 }, options)
+  )
+end
+
 local function count(server, method)
   local total = 0
   for _, request in ipairs(server.requests) do
@@ -131,12 +155,9 @@ test('attach sends text and update becomes the next revision', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -285,12 +306,9 @@ test('auto-attach respects the project root and ignore globs', function()
   write(ignored)
   write(outside)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = true,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   edit(notes)
@@ -317,12 +335,9 @@ test('follow reveals the cursor line and can be disabled', function()
   local notes = directory .. '/notes.md'
   write(notes, { '# Title', '', 'one', 'two', 'three', 'four', 'five' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -364,12 +379,9 @@ test('takeover retries explicitly, refusal never attaches', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'always',
   })
   local bufnr = edit(notes)
@@ -398,12 +410,9 @@ test('takeover retries explicitly, refusal never attaches', function()
     paths = { '/tmp/other.md' },
     revision = 0,
   }
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   bufnr = edit(notes)
@@ -453,12 +462,9 @@ test('deleting the attached buffer detaches and closes its tab', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -509,12 +515,9 @@ test('Typst attach streams chapters and reveals the active chapter', function()
   write(main, { '#let title = [Main]', '', '#include "chapter.typ"' })
   write(chapter, { '= Chapter', '', 'Original chapter text.' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit_typst(chapter)
@@ -570,12 +573,9 @@ test('preview jumps open the source and call the focus command', function()
   write(chapter, { '= Chapter', 'Jump target.' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
   local focused = false
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
     focus_command = function()
       focused = true
@@ -610,12 +610,9 @@ test('auto-attach opens the Typst root for a chapter buffer', function()
   write(main, { '#let title = [Main]' })
   write(chapter, { '#include "main.typ"' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = true,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   edit_typst(chapter)
@@ -651,12 +648,9 @@ test('Markdown scroll sync follows viewports both ways and suppresses echoes', f
   end
   write(notes, lines)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     scroll_debounce_ms = 0,
     scroll_sync = true,
     takeover = 'never',
@@ -716,12 +710,9 @@ test('first-class commands forward app controls', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   vim.cmd('Papyri start')
@@ -756,6 +747,19 @@ test('first-class commands forward app controls', function()
   equal(papyri.session:status().scroll, false)
   vim.cmd('Papyri scroll-sync on')
   equal(papyri.session:status().scroll, true)
+  local warnings = {}
+  local previous_notify = vim.notify
+  vim.notify = function(message, level)
+    table.insert(warnings, { message = message, level = level })
+  end
+  vim.cmd('Papyri follow invalid')
+  vim.cmd('Papyri scroll-sync invalid')
+  vim.cmd('Papyri decorationless invalid')
+  vim.cmd('Papyri live invalid')
+  vim.notify = previous_notify
+  equal(#warnings, 4)
+  equal(warnings[1].level, vim.log.levels.WARN)
+  equal(warnings[4].level, vim.log.levels.WARN)
   server:stop()
 end)
 
@@ -773,12 +777,9 @@ test('takeover prompt accepts an explicit choice', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'prompt',
   })
   local saved_select = vim.ui.select
@@ -818,12 +819,9 @@ test('forced takeover works even when prompt takeover is disabled', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -844,12 +842,9 @@ test('oversized Markdown attaches without an overlay', function()
   local notes = directory .. '/notes.md'
   write(notes, { '# Title', string.rep('large ', 100) })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     max_bytes = 10,
     takeover = 'never',
   })
@@ -874,12 +869,9 @@ test('clean Typst projects attach without a documents array', function()
   write(main, { '#let title = [Main]', '', '#include "chapter.typ"' })
   write(chapter, { '= Chapter', '', 'Saved chapter text.' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit_typst(chapter)
@@ -906,12 +898,9 @@ test('deleting a Typst chapter keeps the root, deleting the root closes it', fun
   write(main, { '#let title = [Main]', '', '#include "chapter.typ"' })
   write(chapter, { '= Chapter', '', 'Text.' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local chapter_buf = edit_typst(chapter)
@@ -942,12 +931,9 @@ test('scroll sync can be disabled and validates viewport owners', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     scroll_debounce_ms = 0,
     scroll_sync = false,
     takeover = 'never',
@@ -991,12 +977,9 @@ test('preview jumps validate ownership, paths, and UTF-16 columns', function()
     focused = { command = command, options = options }
     return 1
   end
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
     focus_command = 'focus-terminal',
   })
@@ -1065,12 +1048,9 @@ test('tabs, outline, and search commands use pickers', function()
       error = nil,
     },
   }
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local saved_select = vim.ui.select
@@ -1101,12 +1081,9 @@ end)
 
 test('raw command rejects malformed JSON and zoom accepts a number', function()
   local server = fake.new():start()
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local before = count(server, 'zoom')
@@ -1119,14 +1096,7 @@ test('raw command rejects malformed JSON and zoom accepts a number', function()
   vim.wait(100)
   truthy(#messages > 0, 'invalid theme notified')
   vim.cmd('Papyri state not-json')
-  wait_until(function()
-    for _, message in ipairs(messages) do
-      if message.message:find('JSON object', 1, true) then
-        return true
-      end
-    end
-    return false
-  end, 'invalid raw JSON notice')
+  wait_for_message('JSON object', 'invalid raw JSON notice')
   server:stop()
 end)
 
@@ -1164,12 +1134,9 @@ test('disconnect pauses background requests and reattaches to a restarted app', 
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -1449,12 +1416,9 @@ test('sends lease heartbeats while attached', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -1484,12 +1448,9 @@ test('takeover prompt cancellation leaves the preview untouched', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'prompt',
   })
   local saved_select = vim.ui.select
@@ -1630,12 +1591,9 @@ test('close detaches and closes the root, then closes a bare tab', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -1663,12 +1621,9 @@ end)
 
 test('unnamed buffers cannot open or take over a preview', function()
   local server = fake.new():start()
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   vim.cmd('enew')
@@ -1698,12 +1653,9 @@ test('viewport events validate owner, kind, and path, and clamp lines', function
   end
   write(notes, lines)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     scroll_debounce_ms = 0,
     scroll_sync = true,
     takeover = 'never',
@@ -1788,12 +1740,9 @@ test('empty tab and outline pickers notify without requests', function()
     })
     :start()
   server.state.tabs = {}
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   vim.cmd('Papyri tabs')
@@ -1821,12 +1770,9 @@ test('search command uses the visual selection', function()
   local notes = directory .. '/notes.md'
   write(notes, { '# Title' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   edit(notes)
@@ -1842,12 +1788,9 @@ end)
 
 test('toggle commands omit enabled for server-side toggling', function()
   local server = fake.new():start()
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   vim.cmd('Papyri live')
@@ -1885,12 +1828,9 @@ test('a failed update is retried for the same text', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -1904,14 +1844,7 @@ test('a failed update is retried for the same text', function()
   wait_until(function()
     return count(server, 'preview.update') == 1
   end, 'first update')
-  wait_until(function()
-    for _, message in ipairs(messages) do
-      if message.message:find('transient update failure', 1, true) then
-        return true
-      end
-    end
-    return false
-  end, 'failed update notice')
+  wait_for_message('transient update failure', 'failed update notice')
   papyri.session:update_now()
   wait_until(function()
     return count(server, 'preview.update') == 2
@@ -1929,12 +1862,9 @@ test('oversized Typst chapters warn and omit the overlay', function()
   write(main, { '#let title = [Main]' })
   write(chapter, { '= Chapter', string.rep('large ', 100) })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     max_bytes = 10,
     takeover = 'never',
   })
@@ -1964,12 +1894,9 @@ test('opening an unmodified Typst chapter registers it for reveal', function()
   write(main, { '#let title = [Main]', '', '#include "chapter.typ"' })
   write(chapter, { '= Chapter', '', 'Saved text.' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit_typst(main)
@@ -2001,12 +1928,9 @@ test('requests above the transport limit warn and omit overlays', function()
   local notes = directory .. '/notes.md'
   write(notes, { string.rep('large ', 1000) })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     max_request_bytes = 2048,
     takeover = 'never',
   })
@@ -2038,12 +1962,9 @@ test('an expired lease reattaches quietly', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -2072,16 +1993,14 @@ test('a waiting launcher preserves another session’s lock', function()
   vim.fn.mkdir(vim.fn.stdpath('cache'), 'p')
   local fd = assert(vim.uv.fs_open(lock_path, 'wx', 384))
   vim.uv.fs_close(fd)
-  papyri.setup({ socket = socket_path, papyri = 'nvim', notify = false })
-  local saved_wait = vim.wait
-  vim.wait = function()
-    return false
-  end
+  papyri.setup({ socket = socket_path, papyri = 'nvim', launch_timeout = 120, notify = false })
   local failure
   papyri.launch(nil, function(err)
     failure = err
   end)
-  vim.wait = saved_wait
+  wait_until(function()
+    return failure ~= nil
+  end, 'waiting launcher timeout')
   local lock_exists = vim.uv.fs_stat(lock_path) ~= nil
   vim.uv.fs_unlink(lock_path)
   truthy(failure, 'launch timed out')
@@ -2090,7 +2009,6 @@ end)
 
 test('launch passes the resolved socket and fails every waiter', function()
   local saved_jobstart = vim.fn.jobstart
-  local saved_wait = vim.wait
   local saved_executable = vim.fn.executable
   local launched_env
   local second_error
@@ -2101,16 +2019,11 @@ test('launch passes the resolved socket and fails every waiter', function()
     launched_env = options.env
     return 123
   end
-  vim.wait = function()
-    papyri.launch('/tmp/notes.md', function(err)
-      second_error = err
-    end)
-    return false
-  end
   papyri.setup({
     socket = '/tmp/papyri-launch-missing.sock',
     auto_attach = false,
     launch = true,
+    launch_timeout = 120,
     notify = false,
     papyri = 'nvim',
   })
@@ -2118,11 +2031,52 @@ test('launch passes the resolved socket and fails every waiter', function()
   papyri.launch('/tmp/notes.md', function(err)
     first_error = err
   end)
+  papyri.launch('/tmp/notes.md', function(err)
+    second_error = err
+  end)
+  wait_until(function()
+    return first_error ~= nil and second_error ~= nil
+  end, 'launch waiter errors')
   equal(launched_env.PAPYRI_CONTROL_SOCKET, '/tmp/papyri-launch-missing.sock')
   truthy(first_error and first_error:find('control socket', 1, true), 'launch error')
   truthy(second_error and second_error:find('control socket', 1, true), 'waiter error')
   vim.fn.jobstart = saved_jobstart
-  vim.wait = saved_wait
+  vim.fn.executable = saved_executable
+end)
+
+test('automatic attach never launches Papyri but explicit start does', function()
+  local saved_jobstart = vim.fn.jobstart
+  local saved_executable = vim.fn.executable
+  local launch_count = 0
+  vim.fn.executable = function()
+    return 1
+  end
+  vim.fn.jobstart = function()
+    launch_count = launch_count + 1
+    return 123
+  end
+  local directory = root()
+  local notes = directory .. '/notes.md'
+  vim.fn.writefile({ '# Notes' }, notes)
+  vim.cmd('cd ' .. vim.fn.fnameescape(directory))
+  papyri.setup({
+    socket = directory .. '/missing.sock',
+    auto_attach = true,
+    launch = true,
+    launch_timeout = 120,
+    notify = false,
+    debounce_ms = 0,
+    papyri = 'nvim',
+  })
+  edit(notes)
+  vim.wait(300)
+  equal(launch_count, 0, 'auto-attach must not launch Papyri')
+
+  papyri.start()
+  wait_until(function()
+    return launch_count > 0
+  end, 'explicit start launches Papyri')
+  vim.fn.jobstart = saved_jobstart
   vim.fn.executable = saved_executable
 end)
 
@@ -2132,12 +2086,9 @@ test('an oversized Markdown update clears the overlay', function()
   local notes = directory .. '/notes.md'
   write(notes, { '# Small' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     max_bytes = 50,
     takeover = 'never',
   })
@@ -2162,12 +2113,9 @@ test('opening an attached buffer reveals it again', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   local bufnr = edit(notes)
@@ -2192,12 +2140,9 @@ test(':Papyri root previews the active Typst chapter', function()
   write(main, { '= Main' })
   write(chapter, { '= Chapter' })
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   papyri.session:attach(edit_typst(main), { quiet = true })
@@ -2223,12 +2168,9 @@ test(':Papyri dispatches subcommands and raw methods', function()
   local notes = directory .. '/notes.md'
   write(notes)
   vim.cmd('cd ' .. vim.fn.fnameescape(directory))
-  papyri.setup({
+  setup_papyri({
     socket = server.path,
     auto_attach = false,
-    launch = false,
-    notify = false,
-    debounce_ms = 0,
     takeover = 'never',
   })
   vim.cmd('Papyri start')
@@ -2246,14 +2188,16 @@ test(':Papyri dispatches subcommands and raw methods', function()
   end, 'subcommand theme')
   equal(latest(server, 'theme').params.theme, 'mocha')
   vim.cmd('Papyri state not-json')
-  wait_until(function()
-    for _, message in ipairs(messages) do
-      if message.message:find('JSON object', 1, true) then
-        return true
-      end
-    end
-    return false
-  end, 'raw fallback')
+  wait_for_message('JSON object', 'raw fallback')
+  messages = {}
+  vim.cmd('Papyri stat')
+  wait_for_message('Unknown Papyri command `stat`', 'unknown name warning')
+  messages = {}
+  vim.cmd('Papyri scroll.by {"dy":200}')
+  vim.wait(50)
+  for _, message in ipairs(messages) do
+    equal(message.message:find('Unknown Papyri command', 1, true), nil, 'dotted method is silent')
+  end
   local completions = vim.fn.getcompletion('Papyri ', 'cmdline')
   truthy(vim.tbl_contains(completions, 'open'), 'open completion')
   truthy(vim.tbl_contains(completions, 'root'), 'root completion')

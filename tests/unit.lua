@@ -602,6 +602,22 @@ test('health probes a running server and checks preview support', function()
   truthy(feature, 'preview feature')
 end)
 
+test('a failing focus_command function is reported, not dropped', function()
+  local jump = require('papyri.jump')
+  local saved_notify = vim.notify
+  local reported
+  vim.notify = function(message, level)
+    reported = { message = message, level = level }
+  end
+  jump.focus(function()
+    error('boom')
+  end)
+  vim.notify = saved_notify
+  truthy(reported, 'failure was reported')
+  equal(reported.level, vim.log.levels.WARN)
+  truthy(reported.message:find('boom', 1, true), 'includes the error')
+end)
+
 local failures = 0
 for _, case in ipairs(tests) do
   reset()
