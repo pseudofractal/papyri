@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="papyri-native-") as directory:
     (root / "paper.pdf").write_bytes(Path("e2e/fixtures/paged.pdf").read_bytes())
     (root / "paper.typ").write_text('= Native Typst\n#include "part.typ"')
     (root / "part.typ").write_text("Imported dependency")
-    log = open("/tmp/papyri-native-driver.log", "w")
+    log = open(root / "tauri-driver.log", "w")
     test_environment = {
         **os.environ,
         "XDG_DATA_HOME": str(root / "app-data"),
@@ -223,7 +223,7 @@ with tempfile.TemporaryDirectory(prefix="papyri-native-") as directory:
                 restored = selection_screenshot()
                 restored_pixels = selection_cover_pixels(restored)
                 for state, screenshot in [("covered", covered), ("uncovered", uncovered), ("restored", restored)]:
-                    Path(f"/tmp/papyri-native-math-selection-{font_size}-{math_index}-{state}.png").write_bytes(base64.b64decode(screenshot))
+                    (root / f"native-math-selection-{font_size}-{math_index}-{state}.png").write_bytes(base64.b64decode(screenshot))
                 assert covered_pixels and uncovered_pixels and restored_pixels, "Selection screenshots must decode"
                 for covered_band, uncovered_band, restored_band in zip(covered_pixels, uncovered_pixels, restored_pixels):
                     assert covered_band != uncovered_band, "WebKit must paint the selection cover outside the scroll container"
