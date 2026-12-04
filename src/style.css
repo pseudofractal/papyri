@@ -616,12 +616,14 @@ textarea:focus-visible {
 }
 .render-time {
   position: absolute;
-  bottom: 8px;
-  right: 20px;
-  font-size: 9px;
+  bottom: 10px;
+  right: 16px;
+  font-size: 10px;
   color: var(--muted);
-  background: var(--color-base-100);
-  padding: 2px 6px;
+  background: color-mix(in srgb, var(--color-base-100) 82%, transparent);
+  border-radius: 999px;
+  padding: 3px 9px;
+  backdrop-filter: blur(6px);
   pointer-events: none;
 }
 .secondary-pane {
@@ -856,15 +858,28 @@ textarea:focus-visible {
   font-size: 12px;
   padding: 7px;
 }
+.error-banner-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--color-warning);
+}
+.error-banner > span {
+  flex: 1;
+  min-width: 0;
+}
 .error-banner {
-  background: color-mix(in srgb, var(--color-error) 12%, var(--color-base-100));
-  color: var(--color-error);
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  padding: 10px 18px;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 12px 0;
+  padding: 8px 8px 8px 12px;
+  border-radius: 8px;
+  border-left: 2px solid var(--color-warning);
+  background: var(--color-base-200);
+  color: var(--muted);
   font-size: 12px;
-  gap: 10px;
+  line-height: 1.45;
   max-height: 12rem;
   overflow: auto;
   white-space: pre-wrap;
@@ -3134,11 +3149,11 @@ body.side-panel-resizing iframe {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 30px;
-  padding: 2px 8px;
+  min-height: 32px;
+  padding: 0 6px 0 10px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .typst-editor-heading span {
   flex: 1;
@@ -3146,6 +3161,41 @@ body.side-panel-resizing iframe {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.typst-editor-heading .editor-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.typst-editor-heading .editor-file-icon {
+  display: inline-flex;
+  flex: none;
+  opacity: 0.7;
+}
+.typst-editor-heading .editor-file-name {
+  flex: 0 1 auto;
+  color: var(--color-base-content);
+  font-weight: 500;
+}
+.typst-editor-heading .editor-dirty {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-warning);
+}
+.typst-editor-heading .editor-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.typst-editor-heading .editor-divider {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--line);
 }
 @media (max-width: 700px) {
   .typst-editor-layout.live {

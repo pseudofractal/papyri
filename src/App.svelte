@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import DOMPurify from 'dompurify';
   import 'katex/dist/katex.min.css';
+  import { createDomInspector } from './render/dom-inspector';
+  import { sanitizeSelectionPreview } from './render/selection-sanitize';
   import { openDialog } from './lib/dialog';
   import {
     FolderOpen,
@@ -14,6 +15,10 @@
     ChevronRight,
     ArrowUp,
     RefreshCw,
+    Eye,
+    EyeOff,
+    ArrowUpRight,
+    FileCode,
     Shield,
     FileText,
     CircleHelp,
@@ -35,6 +40,7 @@
     Trash2,
     ExternalLink,
     SquareTerminal,
+    CircleAlert,
   } from '@lucide/svelte';
   import ZoomControls from './components/ZoomControls.svelte';
   import SidebarResize from './components/SidebarResize.svelte';
@@ -541,6 +547,12 @@
   });
   const editorLanguage = $derived(
     isTypst(workspace.active) ? 'typst' : isLatex(workspace.active) ? 'latex' : 'markdown',
+  );
+  const editorLivePreviewActive = $derived(
+    typstLiveVisible &&
+      (editorLanguage === 'markdown' ||
+        editorLanguage === 'latex' ||
+        (!!typstPreviewRoot && !!TypstLivePreview)),
   );
   const languageServerRoot = $derived(
     workspace.directory && workspace.directory !== '/' ? workspace.directory : undefined,
@@ -1277,34 +1289,12 @@
     const menuHeight = 340 * uiScale;
     const x = Math.max(8, Math.min(info.x, viewportWidth - menuWidth - 8));
     const y = Math.max(8, Math.min(info.y, viewportHeight - menuHeight - 8));
-    const preview = DOMPurify.sanitize(info.preview, {
-      FORBID_TAGS: [
-        'img',
-        'picture',
-        'source',
-        'video',
-        'audio',
-        'iframe',
-        'object',
-        'embed',
-        'form',
-        'input',
-        'button',
-        'textarea',
-        'select',
-        'option',
-        'style',
-        'link',
-        'meta',
-        'base',
-      ],
-      FORBID_ATTR: ['id', 'srcset'],
-    });
+    const preview = sanitizeSelectionPreview(info.preview);
     previewSource = false;
     previewPinned = false;
     selectionMenu = {
       ...info,
-      preview: preview.length <= 20_000 ? preview : '',
+      preview,
       x: x / uiScale,
       y: y / uiScale,
     };
@@ -1633,6 +1623,18 @@
         label: preferences.network ? 'Block external resources' : 'Allow external resources',
         keywords: 'network images links privacy',
         run: () => updatePreferences({ ...preferences, network: !preferences.network }),
+      },
+      {
+        id: 'editor-math-preview',
+        label: preferences.editorMathPreview
+          ? 'Hide editor math preview'
+          : 'Show editor math preview',
+        keywords: 'math equation formula preview box editor katex typst',
+        run: () =>
+          updatePreferences({
+            ...preferences,
+            editorMathPreview: !preferences.editorMathPreview,
+          }),
       },
       {
         id: 'settings',
@@ -2110,96 +2112,18 @@
     closeSelectionMenu();
     closeContextMenu();
   }
-  let domRefSequence = 0;
-  const domRefs = new Map<string, Element>();
-  const domRefByElement = new WeakMap<Element, string>();
-  function domRef(element: Element): string {
-    const existing = domRefByElement.get(element);
-    if (existing && domRefs.get(existing) === element) return existing;
-    if (domRefs.size > 5000) domRefs.clear();
-    const ref = `dom-${++domRefSequence}`;
-    domRefs.set(ref, element);
-    domRefByElement.set(element, ref);
-    return ref;
-  }
-  function domElement(ref: string): Element {
-    const element = domRefs.get(ref);
-    if (!element || !element.isConnected) throw new Error(`DOM reference is not available: ${ref}`);
-    return element;
-  }
-  function domSelector(element: Element): string {
-    if (element.id && document.querySelectorAll(`#${CSS.escape(element.id)}`).length === 1)
-      return `#${CSS.escape(element.id)}`;
-    const parts: string[] = [];
-    let current: Element | null = element;
-    while (current && current !== document.documentElement) {
-      let part = current.tagName.toLowerCase();
-      if (current.classList.length)
-        part +=
-          '.' +
-          [...current.classList]
-            .slice(0, 2)
-            .map((name) => CSS.escape(name))
-            .join('.');
-      const parent: Element | null = current.parentElement;
-      if (parent) {
-        const siblings = [...parent.children].filter(
-          (sibling) => sibling.tagName === current!.tagName,
-        );
-        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(current) + 1})`;
-      }
-      parts.unshift(part);
-      current = parent;
+  const mainDom = createDomInspector(document, { prefix: 'dom', defaultSelector: 'body *' });
+  async function dispatchDomControl(
+    frame: 'main' | 'preview' | 'browser',
+    action: string,
+    params: Record<string, unknown>,
+  ) {
+    if (frame === 'browser') return invokeHost('browser_dom', { action, params });
+    if (frame === 'preview') {
+      if (!primaryPreview) throw new Error('The preview is not ready.');
+      return primaryPreview.dom(action, params);
     }
-    return parts.join(' > ');
-  }
-  function domRect(element: Element) {
-    const rect = element.getBoundingClientRect();
-    return {
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
-    };
-  }
-  function domVisible(element: Element): boolean {
-    const rect = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    return (
-      rect.width > 0 &&
-      rect.height > 0 &&
-      style.display !== 'none' &&
-      style.visibility !== 'hidden' &&
-      style.opacity !== '0'
-    );
-  }
-  function domNodeSummary(element: Element) {
-    const rect = domRect(element);
-    const style = getComputedStyle(element);
-    const input = element as HTMLInputElement;
-    return {
-      ref: domRef(element),
-      selector: domSelector(element),
-      tag: element.tagName.toLowerCase(),
-      id: element.id || null,
-      classes: [...element.classList],
-      role: element.getAttribute('role'),
-      ariaLabel: element.getAttribute('aria-label'),
-      text: (element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 500),
-      value:
-        'value' in element && typeof input.value === 'string' ? input.value.slice(0, 500) : null,
-      rect,
-      visible: domVisible(element),
-      interactive: element.matches(
-        'a,button,input,select,textarea,summary,details,[role],[tabindex]',
-      ),
-      disabled: 'disabled' in element ? Boolean(input.disabled) : false,
-      checked: 'checked' in element ? Boolean(input.checked) : null,
-      display: style.display,
-    };
-  }
-  async function browserDom(action: string, params: Record<string, unknown>) {
-    return invokeHost('browser_dom', { action, params });
+    return mainDom.invoke(action, params);
   }
   async function domQueryControl(options: {
     frame: 'main' | 'preview' | 'browser';
@@ -2207,171 +2131,30 @@
     limit?: number;
     includeHidden?: boolean;
   }) {
-    if (options.frame === 'browser')
-      return browserDom('query', {
-        selector: options.selector,
-        limit: options.limit,
-        includeHidden: options.includeHidden,
-      });
-    if (options.frame === 'preview') {
-      if (!primaryPreview) throw new Error('The preview is not ready.');
-      return primaryPreview.dom('query', {
-        selector: options.selector,
-        limit: options.limit,
-        includeHidden: options.includeHidden,
-      });
-    }
-    const selector = (options.selector ?? 'body *').trim();
-    if (!selector) throw new Error('The selector must not be empty.');
-    const limit = Math.max(1, Math.min(1000, options.limit ?? 200));
-    let elements: Element[];
-    try {
-      elements = [...document.querySelectorAll(selector)];
-    } catch (error) {
-      throw new Error(`Invalid selector: ${String(error)}`, { cause: error });
-    }
-    const nodes = [];
-    for (const element of elements) {
-      if (!options.includeHidden && !domVisible(element)) continue;
-      nodes.push(domNodeSummary(element));
-      if (nodes.length >= limit) break;
-    }
-    return { selector, count: nodes.length, nodes };
+    return dispatchDomControl(options.frame, 'query', {
+      selector: options.selector,
+      limit: options.limit,
+      includeHidden: options.includeHidden,
+    });
   }
   async function domGetControl(ref: string, frame: 'main' | 'preview' | 'browser' = 'main') {
-    if (frame === 'browser') return browserDom('get', { ref });
-    if (frame === 'preview') {
-      if (!primaryPreview) throw new Error('The preview is not ready.');
-      return primaryPreview.dom('get', { ref });
-    }
-    const element = domElement(ref);
-    const attributes: Record<string, string> = {};
-    for (const attribute of [...element.attributes].slice(0, 200))
-      attributes[attribute.name] = attribute.value.slice(0, 2000);
-    const style = getComputedStyle(element);
-    return {
-      ...domNodeSummary(element),
-      html: element.outerHTML.slice(0, 200_000),
-      text: (element as HTMLElement).innerText?.slice(0, 100_000) ?? '',
-      attributes,
-      computed: {
-        display: style.display,
-        visibility: style.visibility,
-        position: style.position,
-        color: style.color,
-        backgroundColor: style.backgroundColor,
-        fontFamily: style.fontFamily,
-        fontSize: style.fontSize,
-        lineHeight: style.lineHeight,
-        marginTop: style.marginTop,
-        marginBottom: style.marginBottom,
-        paddingTop: style.paddingTop,
-        paddingBottom: style.paddingBottom,
-        rowGap: style.rowGap,
-        columnGap: style.columnGap,
-        overflow: style.overflow,
-        opacity: style.opacity,
-        zIndex: style.zIndex,
-      },
-    };
+    return dispatchDomControl(frame, 'get', { ref });
   }
   async function domFocusControl(ref: string, frame: 'main' | 'preview' | 'browser' = 'main') {
-    if (frame === 'browser') return browserDom('focus', { ref });
-    if (frame === 'preview') {
-      if (!primaryPreview) throw new Error('The preview is not ready.');
-      return primaryPreview.dom('focus', { ref });
-    }
-    const element = domElement(ref);
-    element.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    (element as HTMLElement).focus?.();
+    await dispatchDomControl(frame, 'focus', { ref });
   }
   async function domClickControl(ref: string, frame: 'main' | 'preview' | 'browser' = 'main') {
-    if (frame === 'browser') return browserDom('click', { ref });
-    if (frame === 'preview') {
-      if (!primaryPreview) throw new Error('The preview is not ready.');
-      return primaryPreview.dom('click', { ref });
-    }
-    const element = domElement(ref);
-    element.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    (element as HTMLElement).focus?.();
-    (element as HTMLElement).click?.();
+    await dispatchDomControl(frame, 'click', { ref });
   }
   async function domTypeControl(
     ref: string,
     text: string,
     frame: 'main' | 'preview' | 'browser' = 'main',
   ) {
-    if (frame === 'browser') return browserDom('type', { ref, text });
-    if (frame === 'preview') {
-      if (!primaryPreview) throw new Error('The preview is not ready.');
-      return primaryPreview.dom('type', { ref, text });
-    }
-    const element = domElement(ref);
-    const input = element as HTMLInputElement;
-    (element as HTMLElement).focus?.();
-    if (
-      element instanceof HTMLInputElement ||
-      element instanceof HTMLTextAreaElement ||
-      element instanceof HTMLSelectElement
-    ) {
-      input.value = text;
-      element.dispatchEvent(new Event('input', { bubbles: true }));
-      element.dispatchEvent(new Event('change', { bubbles: true }));
-      return;
-    }
-    if ((element as HTMLElement).isContentEditable) {
-      element.textContent = text;
-      element.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
-      return;
-    }
-    throw new Error('This DOM node is not an input, select, textarea, or editable element.');
+    await dispatchDomControl(frame, 'type', { ref, text });
   }
   async function domAccessibilityControl(frame: 'main' | 'preview' | 'browser' = 'main') {
-    if (frame === 'browser') return browserDom('ax', {});
-    if (frame === 'preview') {
-      if (!primaryPreview) throw new Error('The preview is not ready.');
-      return primaryPreview.dom('ax', {});
-    }
-    const nodes = [];
-    for (const node of document.querySelectorAll(
-      'a,button,input,select,textarea,summary,img,h1,h2,h3,h4,h5,h6,[role],[aria-label],[tabindex]',
-    )) {
-      if (!domVisible(node)) continue;
-      const rect = domRect(node);
-      const input = node as HTMLInputElement;
-      const role =
-        node.getAttribute('role') ||
-        (node.tagName === 'A'
-          ? 'link'
-          : node.tagName === 'BUTTON'
-            ? 'button'
-            : /^H[1-6]$/.test(node.tagName)
-              ? 'heading'
-              : node.tagName === 'IMG'
-                ? 'img'
-                : node.tagName === 'INPUT'
-                  ? input.type || 'input'
-                  : node.tagName.toLowerCase());
-      const name =
-        node.getAttribute('aria-label') ||
-        node.getAttribute('title') ||
-        (node.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 300) ||
-        node.getAttribute('alt') ||
-        node.getAttribute('placeholder') ||
-        '';
-      nodes.push({
-        ref: domRef(node),
-        role,
-        name,
-        tag: node.tagName.toLowerCase(),
-        disabled: Boolean(input.disabled),
-        checked: 'checked' in input ? Boolean(input.checked) : null,
-        value: typeof input.value === 'string' ? input.value.slice(0, 300) : null,
-        rect,
-      });
-      if (nodes.length >= 500) break;
-    }
-    return { nodes };
+    return dispatchDomControl(frame, 'ax', {});
   }
   async function recordFramesControl(options: {
     count: number;
@@ -2497,9 +2280,10 @@
             viewport?: { width: number; height: number };
           }
         | undefined;
-      if (options.ref) node = (await browserDom('get', { ref: options.ref })) as typeof node;
+      if (options.ref)
+        node = (await dispatchDomControl('browser', 'get', { ref: options.ref })) as typeof node;
       else if (options.selector) {
-        const found = (await browserDom('query', {
+        const found = (await dispatchDomControl('browser', 'query', {
           selector: options.selector,
           limit: 1,
         })) as {
@@ -2521,18 +2305,22 @@
         clipboard,
       });
     }
-    let element: Element | null = null;
-    if (options.ref) element = domElement(options.ref);
-    else if (options.selector) {
-      try {
-        element = document.querySelector(options.selector);
-      } catch (error) {
-        throw new Error(`Invalid selector: ${String(error)}`, { cause: error });
-      }
+    let node:
+      | { rect: { x: number; y: number; width: number; height: number }; visible: boolean }
+      | undefined;
+    if (options.ref) {
+      node = mainDom.invoke('get', { ref: options.ref }) as typeof node;
+    } else if (options.selector) {
+      const found = mainDom.invoke('query', {
+        selector: options.selector,
+        limit: 1,
+        includeHidden: true,
+      }) as { nodes?: (typeof node)[] };
+      node = found.nodes?.[0];
     }
-    if (!element) throw new Error('The element was not found.');
-    if (!domVisible(element)) throw new Error('The element is not visible.');
-    const rect = domRect(element);
+    if (!node) throw new Error('The element was not found.');
+    if (!node.visible) throw new Error('The element is not visible.');
+    const rect = node.rect;
     const width = window.innerWidth;
     const height = window.innerHeight;
     if (
@@ -3648,7 +3436,8 @@
             configuredPreferences = configured;
           }
         } catch (error) {
-          configurationError = `Could not load configuration: ${String(error)}`;
+          console.error(error);
+          configurationError = 'Settings could not be loaded, so defaults are in use.';
         }
         try {
           uninstallControl = await installControl(executeControl);
@@ -3804,19 +3593,6 @@
               else void openEditor();
             }}><Code size={17} /></button
           >{/if}
-        {#if editorVisible}<button
-            class="icon-button"
-            aria-label="Save source"
-            title={editorDirty ? 'Save source (Ctrl S)' : 'No unsaved changes'}
-            disabled={!editorDirty || editorBusy}
-            onclick={() => void saveEditor()}><Save size={17} /></button
-          ><button
-            class="icon-button"
-            aria-label="Reload source"
-            title="Reload source from disk"
-            disabled={editorBusy}
-            onclick={() => void reloadEditor()}><RefreshCw size={17} /></button
-          >{/if}
         {#if workspace.active}<button
             class="icon-button"
             class:enabled={searchOpen}
@@ -3832,21 +3608,6 @@
             aria-label="Toggle split view"
             title="Toggle split view (Ctrl \\)"
             onclick={split}><Columns2 size={17} /></button
-          ><button
-            class="copy-raw"
-            class:copied={copyState === 'copied'}
-            class:failed={copyState === 'error'}
-            aria-label="Copy raw content of the active document"
-            title="Copy raw content of the active document"
-            disabled={!canCopyRaw}
-            onclick={copyRawDocument}
-            >{#if copyState === 'copied'}<Check size={14} />{:else}<Copy size={14} />{/if}<span
-              >{copyState === 'copied'
-                ? 'Copied'
-                : copyState === 'error'
-                  ? 'Copy failed'
-                  : 'Copy raw'}</span
-            ></button
           >{/if}<button
           class="icon-button"
           aria-label="Settings"
@@ -4031,6 +3792,7 @@
             >
           </div>{/if}
         {#if workspace.error}<div class="error-banner" role="alert">
+            <CircleAlert class="error-banner-icon" size={15} aria-hidden="true" />
             <span>{displayPathMessage(workspace.error)}</span><button
               class="icon-button small"
               aria-label="Dismiss error"
@@ -4038,6 +3800,7 @@
             >
           </div>{/if}
         {#if editorError}<div class="error-banner" role="alert">
+            <CircleAlert class="error-banner-icon" size={15} aria-hidden="true" />
             <span>{displayPathMessage(editorError)}</span><button
               class="icon-button small"
               aria-label="Dismiss editor error"
@@ -4048,7 +3811,8 @@
             class="error-banner"
             role="alert"
           >
-            {displayPathMessage(workspace.activeTab.error)}
+            <CircleAlert class="error-banner-icon" size={15} aria-hidden="true" />
+            <span>{displayPathMessage(workspace.activeTab.error)}</span>
           </div>{/if}
         <div class="reading-layout">
           <div class="panes" class:split={!!workspace.secondary}>
@@ -4063,35 +3827,81 @@
                   style={`--typst-source-share: ${typstSourceShare}%`}
                 >
                   <div class="typst-editor-source">
-                    {#if typstPreviewRoot || editorLanguage === 'markdown' || editorLanguage === 'latex'}
-                      <div class="typst-editor-heading">
-                        <span title={displayPath(editorDraft.path)}
-                          >Editing {basename(editorDraft.path)}</span
+                    <div class="typst-editor-heading">
+                      <span class="editor-file" title={displayPath(editorDraft.path)}>
+                        <span class="editor-file-icon" aria-hidden="true"
+                          ><FileCode size={14} /></span
                         >
+                        <span class="editor-file-name">{basename(editorDraft.path)}</span>
+                        {#if editorDirty}<span
+                            class="editor-dirty"
+                            role="img"
+                            aria-label="Unsaved changes"
+                            title="Unsaved changes"
+                          ></span>{/if}
+                      </span>
+                      <span class="editor-actions">
+                        {#if typstPreviewRoot || editorLanguage === 'markdown' || editorLanguage === 'latex'}
+                          {@const livePreviewLabel =
+                            editorLanguage === 'latex'
+                              ? typstLiveVisible
+                                ? 'Hide PDF preview'
+                                : 'Show PDF preview'
+                              : typstLiveVisible
+                                ? 'Hide live preview'
+                                : 'Show live preview'}
+                          <button
+                            class="icon-button small"
+                            class:enabled={typstLiveVisible}
+                            aria-label={livePreviewLabel}
+                            aria-pressed={typstLiveVisible}
+                            title={livePreviewLabel}
+                            onclick={() => (typstLiveVisible = !typstLiveVisible)}
+                            >{#if typstLiveVisible}<EyeOff size={15} />{:else}<Eye
+                                size={15}
+                              />{/if}</button
+                          >
+                        {/if}
                         {#if (typstPreviewRoot || latexPreviewRoot) && editorDraft.path !== (typstPreviewRoot || latexPreviewRoot)}
                           <button
-                            class="btn btn-ghost btn-xs"
+                            class="icon-button small"
+                            aria-label="Main document"
+                            title="Open the main document"
                             onclick={() =>
                               void openPreviewSource({
                                 path: typstPreviewRoot || latexPreviewRoot,
                                 line: 0,
                                 character: 0,
-                              })}>Main document</button
+                              })}><ArrowUpRight size={15} /></button
                           >
                         {/if}
+                        <span class="editor-divider" aria-hidden="true"></span>
                         <button
-                          class="btn btn-ghost btn-xs"
-                          onclick={() => (typstLiveVisible = !typstLiveVisible)}
-                          >{editorLanguage === 'latex'
-                            ? typstLiveVisible
-                              ? 'Hide PDF preview'
-                              : 'Show PDF preview'
-                            : typstLiveVisible
-                              ? 'Hide live preview'
-                              : 'Show live preview'}</button
+                          class="icon-button small"
+                          aria-label="Save source"
+                          title={editorDirty ? 'Save source (Ctrl S)' : 'No unsaved changes'}
+                          disabled={!editorDirty || editorBusy}
+                          onclick={() => void saveEditor()}><Save size={15} /></button
                         >
-                      </div>
-                    {/if}
+                        <button
+                          class="icon-button small"
+                          aria-label="Reload source"
+                          title="Reload source from disk"
+                          disabled={editorBusy}
+                          onclick={() => void reloadEditor()}><RefreshCw size={14} /></button
+                        >
+                        <button
+                          class="icon-button small"
+                          aria-label="Copy raw content of the active document"
+                          title={copyState === 'error' ? 'Copy failed' : 'Copy raw content'}
+                          disabled={!canCopyRaw}
+                          onclick={copyRawDocument}
+                          >{#if copyState === 'copied'}<Check size={14} />{:else}<Copy
+                              size={14}
+                            />{/if}</button
+                        >
+                      </span>
+                    </div>
                     {#key `${editorDraft.path}\0${preferences.languageServerPaths[editorLanguage]}\0${languageServerRoot ?? ''}\0${editorInstanceRevision}`}<SourceEditor
                         bind:this={sourceEditor}
                         path={editorDraft.path}
@@ -4110,6 +3920,12 @@
                           editorRevision++;
                         }}
                         buildFailure={editorBuildFailure}
+                        mathPreviewEnabled={!editorLivePreviewActive &&
+                          preferences.editorMathPreview}
+                        theme={preferences.theme}
+                        mathFont={preferences.mathFont}
+                        mathPopoverScale={preferences.mathPopoverScale}
+                        typstPath={preferences.typstPath}
                       />{/key}
                   </div>
                   {#if typstPreviewRoot && typstLiveVisible && TypstLivePreview}
@@ -4781,7 +4597,7 @@
         <dt>Resize explorer or right panel</dt>
         <dd>Drag divider; arrows when focused</dd>
         <dt>Copy raw source</dt>
-        <dd>Copy raw button in the top line</dd>
+        <dd>Copy raw button in the editor strip</dd>
         <dt>Copy Markdown selection source</dt>
         <dd>Ctrl C</dd>
         <dt>Copy rendered selection text</dt>
