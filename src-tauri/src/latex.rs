@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
-  collections::HashMap,
+  collections::{HashMap, VecDeque},
   ffi::OsStr,
   fs,
   io::Read,
@@ -259,10 +259,63 @@ fn wait_with_cancel(
     }
   }
 }
+const MAX_SYNC_ARTIFACTS: usize = 16;
+
+struct SyncArtifactStore<T = SyncArtifact> {
+  entries: HashMap<String, T>,
+  order: VecDeque<String>,
+}
+
+impl<T> Default for SyncArtifactStore<T> {
+  fn default() -> Self {
+    Self {
+      entries: HashMap::new(),
+      order: VecDeque::new(),
+    }
+  }
+}
+
+impl<T> SyncArtifactStore<T> {
+  fn touch(&mut self, id: &str) {
+    if let Some(position) = self.order.iter().position(|entry| entry == id) {
+      self.order.remove(position);
+    }
+    self.order.push_back(id.to_string());
+  }
+
+  fn insert(&mut self, id: String, artifact: T) {
+    if !self.entries.contains_key(&id) {
+      while self.entries.len() >= MAX_SYNC_ARTIFACTS {
+        if let Some(oldest) = self.order.pop_front() {
+          self.entries.remove(&oldest);
+        } else {
+          break;
+        }
+      }
+    }
+    self.touch(&id);
+    self.entries.insert(id, artifact);
+  }
+
+  fn get_mut(&mut self, id: &str) -> Option<&mut T> {
+    if self.entries.contains_key(id) {
+      self.touch(id);
+    }
+    self.entries.get_mut(id)
+  }
+
+  fn remove(&mut self, id: &str) -> Option<T> {
+    if let Some(position) = self.order.iter().position(|entry| entry == id) {
+      self.order.remove(position);
+    }
+    self.entries.remove(id)
+  }
+}
+
 static DEPENDENCIES: LazyLock<Mutex<HashMap<PathBuf, Vec<PathBuf>>>> =
   LazyLock::new(|| Mutex::new(HashMap::new()));
-static SYNC_ARTIFACTS: LazyLock<Mutex<HashMap<String, SyncArtifact>>> =
-  LazyLock::new(|| Mutex::new(HashMap::new()));
+static SYNC_ARTIFACTS: LazyLock<Mutex<SyncArtifactStore>> =
+  LazyLock::new(|| Mutex::new(SyncArtifactStore::default()));
 pub fn release_sync(id: &str) -> Result<(), String> {
   SYNC_ARTIFACTS
     .lock()
@@ -822,9 +875,6 @@ fn compile_internal_impl(
       .ok_or("Invalid preview identifier")?
       .to_owned();
     let mut artifacts = SYNC_ARTIFACTS.lock().map_err(|error| error.to_string())?;
-    if artifacts.len() >= 16 {
-      artifacts.clear();
-    }
     artifacts.insert(
       id.clone(),
       SyncArtifact {
@@ -854,9 +904,9 @@ pub fn sync_query(
   x: Option<f64>,
   y: Option<f64>,
 ) -> Result<String, String> {
-  let artifacts = SYNC_ARTIFACTS.lock().map_err(|error| error.to_string())?;
+  let mut artifacts = SYNC_ARTIFACTS.lock().map_err(|error| error.to_string())?;
   let artifact = artifacts
-    .get(&id)
+    .get_mut(&id)
     .ok_or("The preview synchronization data has expired. Recompile the document.")?;
   let path = std::env::var_os("PATH").unwrap_or_default();
   let executable = bibliography_tool(&artifact.compiler, &path, "synctex")?;
@@ -1001,6 +1051,20 @@ mod tests {
       Some(12)
     );
     assert_eq!(output_page_count("not an output line"), None);
+  }
+
+  #[test]
+  fn sync_store_evicts_only_oldest_artifact_at_capacity() {
+    let mut store = SyncArtifactStore::<usize>::default();
+    for index in 0..MAX_SYNC_ARTIFACTS {
+      store.insert(format!("id-{index}"), index);
+    }
+    assert!(store.get_mut("id-0").is_some());
+    store.insert("id-16".into(), 16);
+    assert_eq!(store.entries.len(), MAX_SYNC_ARTIFACTS);
+    assert!(store.entries.contains_key("id-0"));
+    assert!(!store.entries.contains_key("id-1"));
+    assert!(store.entries.contains_key("id-16"));
   }
 
   #[cfg(unix)]
