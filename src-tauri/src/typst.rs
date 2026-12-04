@@ -15,8 +15,11 @@ use std::{
 };
 
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(30);
+const MATH_COMPILE_TIMEOUT: Duration = Duration::from_secs(5);
 const DIAGNOSTIC_LIMIT: usize = 32 * 1024;
 const DEPENDENCY_LIMIT: u64 = 1024 * 1024;
+const MAX_MATH_SNIPPET_BYTES: usize = 16 * 1024;
+const MAX_MATH_SVG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TRACKED_DOCUMENTS: usize = 32;
 static COMPILER: Mutex<()> = Mutex::new(());
 static DEPENDENCIES: LazyLock<Mutex<HashMap<PathBuf, Vec<PathBuf>>>> =
@@ -276,6 +279,107 @@ fn compile_impl(
   Ok(bytes)
 }
 
+fn valid_hex_color(value: &str) -> bool {
+  value.len() == 7
+    && value.starts_with('#')
+    && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+/// Compile a single Typst math snippet (`$ ... $`) to an inline SVG string without
+/// touching the full-document compilation lock or log.
+pub fn compile_math_svg(
+  expression: String,
+  text_color: String,
+  configured_path: String,
+  document_path: Option<String>,
+) -> Result<String, String> {
+  if expression.trim().is_empty() {
+    return Err("Math snippet is empty.".into());
+  }
+  if expression.len() > MAX_MATH_SNIPPET_BYTES {
+    return Err("Math snippet exceeds the preview size limit.".into());
+  }
+  if !valid_hex_color(&text_color) {
+    return Err("Invalid math preview text color.".into());
+  }
+  let compiler = resolve_binary(&configured_path)?;
+  let fallback = OutputDirectory::create()?;
+  let project = document_path
+    .as_deref()
+    .filter(|path| !path.is_empty())
+    .and_then(|path| fs::canonicalize(path).ok())
+    .map(|path| crate::platform::strip_verbatim(&path))
+    .and_then(|path| path.parent().map(Path::to_path_buf))
+    .filter(|dir| dir.is_dir())
+    .unwrap_or_else(|| fallback.0.clone());
+
+  let source = format!(
+    "#set page(width: auto, height: auto, margin: 4pt, fill: none)\n#set text(size: 13pt, fill: rgb(\"{text_color}\"))\n{expression}\n"
+  );
+  let mut command = Command::new(&compiler);
+  command.current_dir(&project);
+  command.args([
+    "compile",
+    "--root",
+    project
+      .to_str()
+      .ok_or("Document folder is not valid UTF-8")?,
+    "--ignore-system-fonts",
+    "--jobs",
+    "1",
+    "--diagnostic-format",
+    "short",
+  ]);
+  if project.join("fonts").is_dir() {
+    command.arg("--font-path").arg(project.join("fonts"));
+  }
+  command.args(["--format", "svg", "-", "-"]);
+  let mut child = command
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(|error| format!("Cannot start Typst: {error}"))?;
+  let stdout = child.stdout.take().ok_or("Typst output pipe unavailable")?;
+  let stderr = child
+    .stderr
+    .take()
+    .ok_or("Typst diagnostic pipe unavailable")?;
+  let stdin = child.stdin.take().ok_or("Typst input pipe unavailable")?;
+  let input = thread::spawn(move || {
+    let mut stdin = stdin;
+    stdin.write_all(source.as_bytes())
+  });
+  let svg = thread::spawn(move || drain_bounded(stdout, MAX_MATH_SVG_BYTES));
+  let diagnostics = thread::spawn(move || diagnostics::stream(stderr, DIAGNOSTIC_LIMIT, |_| {}));
+  let status = wait_with_timeout(&mut child, MATH_COMPILE_TIMEOUT);
+  let input_result = input.join().map_err(|_| "Typst input thread failed")?;
+  let bytes = svg.join().map_err(|_| "Typst output thread failed")??;
+  let diagnostics = diagnostics
+    .join()
+    .map_err(|_| "Typst diagnostic thread failed")??;
+  let Some(status) = status? else {
+    return Err("Typst math preview timed out.".into());
+  };
+  if !status.success() {
+    let detail = String::from_utf8_lossy(&diagnostics).trim().to_string();
+    return Err(if detail.is_empty() {
+      format!("Typst math compilation failed ({status}).")
+    } else {
+      detail
+    });
+  }
+  input_result.map_err(|error| format!("Could not pass math snippet to Typst: {error}"))?;
+  if bytes.len() > MAX_MATH_SVG_BYTES {
+    return Err("Compiled math SVG exceeds the preview size limit.".into());
+  }
+  let text = String::from_utf8(bytes).map_err(|error| format!("Invalid SVG output: {error}"))?;
+  if !text.contains("<svg") {
+    return Err("Typst did not produce an SVG.".into());
+  }
+  Ok(text)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
   use super::*;
@@ -304,6 +408,23 @@ mod tests {
   fn bounds_process_output_and_requires_typst_extension() {
     assert_eq!(drain_bounded(&b"abcdef"[..], 3).unwrap(), b"abcd");
     assert!(compile("/etc/passwd".into(), String::new()).is_err());
+  }
+  #[test]
+  fn validates_math_snippet_inputs() {
+    assert!(valid_hex_color("#cdd6f4"));
+    assert!(valid_hex_color("#4c4f69"));
+    assert!(!valid_hex_color("red"));
+    assert!(!valid_hex_color("#fff"));
+    assert!(!valid_hex_color("#cdd6f4)"));
+    assert!(compile_math_svg("   ".into(), "#cdd6f4".into(), String::new(), None).is_err());
+    assert!(compile_math_svg(
+      "x".repeat(MAX_MATH_SNIPPET_BYTES + 1),
+      "#cdd6f4".into(),
+      String::new(),
+      None
+    )
+    .is_err());
+    assert!(compile_math_svg("$x$".into(), "invalid".into(), String::new(), None).is_err());
   }
   #[test]
   fn terminates_and_reaps_a_timed_out_process() {

@@ -28,6 +28,7 @@ fn main() {
       "latex_sync_release",
       "latex_engines",
       "typst_binary",
+      "compile_typst_math",
       "read_asset",
       "document_stamp",
       "pick_path",

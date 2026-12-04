@@ -240,6 +240,16 @@ pub async fn latex_sync_release(id: String) -> Result<(), String> {
   blocking(move || latex::release_sync(&id)).await
 }
 #[tauri::command]
+pub async fn compile_typst_math(
+  expression: String,
+  text_color: String,
+  typst_path: Option<String>,
+  document_path: Option<String>,
+) -> Result<String, String> {
+  let configured = typst_path.unwrap_or_default();
+  blocking(move || typst::compile_math_svg(expression, text_color, configured, document_path)).await
+}
+#[tauri::command]
 pub async fn read_asset(path: String) -> Result<Vec<u8>, String> {
   blocking(move || files::read_asset(path)).await
 }
@@ -265,8 +275,9 @@ pub async fn fetch_bibliography_record(
 #[tauri::command]
 pub async fn download_bibliography_resources(
   resources: Vec<bibliography::ReferenceResource>,
+  directory: Option<String>,
 ) -> Result<bibliography::DownloadedResources, String> {
-  blocking(move || bibliography::download_resources(resources)).await
+  blocking(move || bibliography::download_resources(resources, directory)).await
 }
 #[tauri::command]
 pub async fn pick_path(app: tauri::AppHandle, directory: bool) -> Result<Option<String>, String> {

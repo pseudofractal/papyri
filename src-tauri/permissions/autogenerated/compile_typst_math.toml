@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-compile-typst-math"
+description = "Enables the compile_typst_math command without any pre-configured scope."
+commands.allow = ["compile_typst_math"]
+
+[[permission]]
+identifier = "deny-compile-typst-math"
+description = "Denies the compile_typst_math command without any pre-configured scope."
+commands.deny = ["compile_typst_math"]

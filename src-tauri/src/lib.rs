@@ -76,6 +76,7 @@ pub fn run() {
       commands::compile_log,
       commands::latex_cancel_compile,
       commands::typst_binary,
+      commands::compile_typst_math,
       commands::read_asset,
       commands::document_stamp,
       commands::pick_path,

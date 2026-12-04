@@ -33,6 +33,7 @@
     "allow-compile-log",
     "allow-latex-cancel-compile",
     "allow-typst-binary",
+    "allow-compile-typst-math",
     "allow-read-asset",
     "allow-document-stamp",
     "allow-pick-path",
