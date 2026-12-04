@@ -18,6 +18,7 @@
   } from '../lib/bibliography';
   import { lookupReference, type LookupResult } from '../lib/reference-lookup';
   import { downloadReferences } from '../lib/reference-download';
+  import { dirname, isAbsolutePath, isRootPath } from '../lib/paths';
   import type { LatexProjectMetadata } from '../lib/latex-project';
 
   let {
@@ -436,15 +437,20 @@
     lookupDownloadingKey = item.key;
     lookupError = '';
     lookupNotice = '';
+    const parent = dirname(path);
+    const directory = isAbsolutePath(path) && !isRootPath(parent) ? parent : undefined;
     try {
-      const saved = await downloadReferences([
-        {
-          key: item.key,
-          kind: item.result.kind,
-          identifier: item.result.identifier,
-          pmc: item.result.entry.fields.pmc ?? null,
-        },
-      ]);
+      const saved = await downloadReferences(
+        [
+          {
+            key: item.key,
+            kind: item.result.kind,
+            identifier: item.result.identifier,
+            pmc: item.result.entry.fields.pmc ?? null,
+          },
+        ],
+        directory,
+      );
       if (saved.files.length) {
         lookupNotice = `Saved ${downloadSummary(saved.files)} to ${saved.directory}.`;
       }
@@ -465,6 +471,8 @@
     lookupDownloading = true;
     lookupError = '';
     lookupNotice = '';
+    const parent = dirname(path);
+    const directory = isAbsolutePath(path) && !isRootPath(parent) ? parent : undefined;
     try {
       const saved = await downloadReferences(
         lookupPending.map((item) => ({
@@ -473,6 +481,7 @@
           identifier: item.result.identifier,
           pmc: item.result.entry.fields.pmc ?? null,
         })),
+        directory,
       );
       if (saved.files.length) {
         lookupNotice = `Saved ${downloadSummary(saved.files)} to ${saved.directory}.`;

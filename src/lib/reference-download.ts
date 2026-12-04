@@ -24,9 +24,10 @@ export interface DownloadedResources {
   failures: ResourceFailure[];
 }
 
-/** Download PDFs or landing-page HTML into <cwd>/references. */
+/** Download PDFs or landing-page HTML into `<directory>/references` (or `<cwd>/references` fallback). */
 export async function downloadReferences(
   references: DownloadableReference[],
+  directory?: string,
 ): Promise<DownloadedResources> {
   if (!references.length) throw new Error('No references to download.');
   return invokeHost<DownloadedResources>('download_bibliography_resources', {
@@ -36,5 +37,6 @@ export async function downloadReferences(
       identifier: reference.identifier,
       pmc: reference.pmc ?? null,
     })),
+    directory: directory ?? null,
   });
 }
