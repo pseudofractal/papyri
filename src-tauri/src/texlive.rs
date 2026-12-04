@@ -271,10 +271,10 @@ fn install(root: &Path) -> Result<TexLivePaths, String> {
     )
   })?;
   let metadata = root.join("current");
-  let temporary = root.join(format!(
-    ".current-{}",
-    installation.file_name().unwrap().to_string_lossy()
-  ));
+  let installation_name = installation
+    .file_name()
+    .ok_or_else(|| "Invalid TeX Live installation directory.".to_string())?;
+  let temporary = root.join(format!(".current-{}", installation_name.to_string_lossy()));
   let mut file = OpenOptions::new()
     .write(true)
     .create_new(true)

@@ -142,24 +142,33 @@ impl Default for ControlState {
   }
 }
 
+fn lock_mutex<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+  mutex
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl ControlState {
   pub fn mark_ready(&self) {
-    *self.ready.lock().unwrap() = true;
+    *lock_mutex(&self.ready) = true;
     self.ready_signal.notify_all();
   }
 
   fn is_ready(&self) -> bool {
-    *self.ready.lock().unwrap()
+    *lock_mutex(&self.ready)
   }
 
   fn wait_ready(&self, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
-    let mut ready = self.ready.lock().unwrap();
+    let mut ready = lock_mutex(&self.ready);
     while !*ready {
       let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
         return false;
       };
-      let (guard, result) = self.ready_signal.wait_timeout(ready, remaining).unwrap();
+      let (guard, result) = self
+        .ready_signal
+        .wait_timeout(ready, remaining)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
       ready = guard;
       if result.timed_out() && !*ready {
         return false;
@@ -169,11 +178,11 @@ impl ControlState {
   }
 
   fn take_reply(&self, id: u64) -> Option<mpsc::SyncSender<Reply>> {
-    self.pending.lock().unwrap().remove(&id)
+    lock_mutex(&self.pending).remove(&id)
   }
 
   fn broadcast(&self, event: &str, line: String) -> usize {
-    let mut subscribers = self.subscribers.lock().unwrap();
+    let mut subscribers = lock_mutex(&self.subscribers);
     // A subscriber that cannot keep up is dropped from the event stream rather
     // than blocking other clients or the app. It can reconnect and resubscribe.
     subscribers.retain(|subscriber| {
@@ -412,7 +421,7 @@ fn handle_connection(app: AppHandle, stream: Connection) {
           ));
           let state = app.state::<ControlState>();
           {
-            let mut subscribers = state.subscribers.lock().unwrap();
+            let mut subscribers = lock_mutex(&state.subscribers);
             // Re-subscribing replaces the connection's filter instead of
             // delivering every matching event once per subscription.
             subscribers.retain(|subscriber| subscriber.connection != connection);
@@ -581,7 +590,7 @@ fn dispatch(app: &AppHandle, method: &str, params: Value, timeout: Duration) -> 
   }
   let request = state.next_request.fetch_add(1, Ordering::Relaxed);
   let (sender, receiver) = mpsc::sync_channel(1);
-  state.pending.lock().unwrap().insert(request, sender);
+  lock_mutex(&state.pending).insert(request, sender);
   let deadline = unix_millis().saturating_add(timeout.as_millis() as u64);
   let event = json!({
     "id": request,

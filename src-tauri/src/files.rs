@@ -315,12 +315,14 @@ pub fn write_document(
       .open(&temporary)
       .map_err(|e| error(&path, e))?;
     created = true;
-    let _replacement_metadata = file.metadata().map_err(|e| error(&path, e))?;
+    let replacement_metadata = file.metadata().map_err(|e| error(&path, e))?;
+    #[cfg(not(unix))]
+    let _ = &replacement_metadata;
     #[cfg(unix)]
     {
       use std::os::unix::fs::MetadataExt;
-      if _replacement_metadata.uid() != metadata.uid()
-        || _replacement_metadata.gid() != metadata.gid()
+      if replacement_metadata.uid() != metadata.uid()
+        || replacement_metadata.gid() != metadata.gid()
       {
         return Err(error(&path, "Cannot preserve source file ownership"));
       }

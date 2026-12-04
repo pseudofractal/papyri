@@ -190,13 +190,26 @@ impl XServer {
   }
 
   fn paste_text(&self, text: &str) -> Result<(), String> {
-    let previous = crate::platform::clipboard::read_text().ok();
+    enum ClipboardBackup {
+      Text(String),
+      Image(Vec<u8>),
+    }
+    let previous = crate::platform::clipboard::read_text()
+      .map(ClipboardBackup::Text)
+      .or_else(|_| crate::platform::clipboard::read_image_bytes().map(ClipboardBackup::Image))
+      .ok();
     crate::platform::clipboard::write_text(text)?;
     std::thread::sleep(Duration::from_millis(250));
     self.press_keys("ctrl+v")?;
     std::thread::sleep(Duration::from_millis(350));
-    if let Some(previous) = previous {
-      let _ = crate::platform::clipboard::write_text(&previous);
+    match previous {
+      Some(ClipboardBackup::Text(value)) => {
+        let _ = crate::platform::clipboard::write_text(&value);
+      }
+      Some(ClipboardBackup::Image(bytes)) => {
+        let _ = crate::platform::clipboard::write_image_bytes(&bytes);
+      }
+      None => {}
     }
     Ok(())
   }
@@ -248,7 +261,11 @@ fn inject(action: &str, params: &Value) -> Result<Value, String> {
     }
     "scroll" => {
       let vertical = number(params, "dy")? as i64;
-      let horizontal = integer(params, "dx").unwrap_or(0) as i64;
+      let horizontal = if params.get("dx").is_some_and(|value| !value.is_null()) {
+        number(params, "dx")? as i64
+      } else {
+        0
+      };
       server.move_pointer(number(params, "x")?, number(params, "y")?);
       scroll_axis(&server, vertical, 4, 5)?;
       scroll_axis(&server, horizontal, 6, 7)?;
