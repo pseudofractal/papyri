@@ -2,6 +2,21 @@
 
 Papyri is a Markdown, PDF, Typst, and LaTeX viewer and source editor. Releases include native builds for Linux, macOS, and Windows. The browser build runs from source.
 
+## What's new in v0.4.0
+
+- Added the **math preview popover**: formulas in Markdown, LaTeX, and Typst source show a rendered preview beside the cursor. It appears on hover and while typing, follows the formula, and never covers the line you are typing on. Preview size is configurable under **Settings → Mathematics** (70–200%).
+- Inline `$…$` previews by default. An unclosed single `$` is not previewed, so a stray dollar sign does not produce a broken preview.
+- Typst math previews are compiled by the desktop app with a five-second limit; the browser build shows a notice instead.
+- Reworked the editor strip: the file name with its unsaved-changes dot, a live-preview toggle, a shortcut to the main document, and icon buttons for Save, Reload, and Copy raw. The header now keeps only tabs, the source/preview toggle, search, split view, settings, and the right panel.
+- Error banners have a status icon and align with the layout.
+- Downloaded bibliography references are saved beside the open document.
+- Fixed BibTeX field lookup so a field name no longer matches inside a longer name.
+- Fixed Windows drive roots and UNC share roots when moving to a parent folder.
+- Fixed LaTeX PDF-to-source sync races, and bounded the SyncTeX data kept for open PDFs.
+- Fixed build cancellation and workspace-state restoration on desktop.
+- Improved document preview startup performance.
+- Neovim companion: preview sessions are explicit and reconnect quietly, and unknown configuration names produce a warning.
+
 ## What's new in v0.3.0
 
 - Added the **Neovim companion plugin** in `editors/nvim`: Markdown and Typst overlays for unsaved buffer text, cursor follow, preview clicks that return to the source, a single companion tab, and a `:Papyri {subcommand}` command surface. The plugin is published to the `nvim-plugin` branch for lazy.nvim and `vim.pack`.

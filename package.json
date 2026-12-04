@@ -1,6 +1,6 @@
 {
   "name": "papyri",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A Markdown, PDF, Typst, and LaTeX viewer and source editor with offline math and diagrams",
   "license": "MIT",
   "repository": {
