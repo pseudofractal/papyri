@@ -123,7 +123,9 @@ function renderBuildView(
           .filter(Boolean)
           .join(' · ')
       : 'Build failed';
-  const compiler = failure.compiler === 'typst' ? 'Typst' : `LaTeX · ${failure.compiler}`;
+  const compiler = escapeHtml(
+    failure.compiler === 'typst' ? 'Typst' : `LaTeX · ${failure.compiler}`,
+  );
   const firstLine = failure.diagnostics.find((diagnostic) => diagnostic.line > 0)?.line;
   const fileName =
     failure.diagnostics[0]?.file ??

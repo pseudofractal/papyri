@@ -11,6 +11,7 @@ import { installImageViewers } from './image-view';
 import { resolveReferenceTargets } from './reference-targets';
 import { installLinkPreviews } from './link-preview';
 import { createDomInspector } from './dom-inspector';
+import { sanitizeSelectionPreview } from './selection-sanitize';
 const runtimeNonce = (document.currentScript as HTMLScriptElement | null)?.nonce || '';
 const payload = JSON.parse(document.getElementById('payload')!.textContent!);
 const root = document.getElementById('document')!;
@@ -238,30 +239,7 @@ function selectionPreview(selection: Selection): string {
   wrapPreviewStructure(holder, selection);
   for (const element of holder.querySelectorAll('[id]')) element.removeAttribute('id');
   for (const anchor of holder.querySelectorAll('a')) anchor.removeAttribute('href');
-  const html = DOMPurify.sanitize(holder.innerHTML, {
-    FORBID_TAGS: [
-      'img',
-      'picture',
-      'source',
-      'video',
-      'audio',
-      'iframe',
-      'object',
-      'embed',
-      'form',
-      'input',
-      'button',
-      'textarea',
-      'select',
-      'option',
-      'style',
-      'link',
-      'meta',
-      'base',
-    ],
-    FORBID_ATTR: ['id', 'srcset'],
-  });
-  return html.length <= 20_000 ? html : '';
+  return sanitizeSelectionPreview(holder.innerHTML);
 }
 
 let selectionHighlightFrame = 0;

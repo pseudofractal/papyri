@@ -70,7 +70,6 @@
   let stopping = $state(false);
   let preview = $state<{ revealPdf: (location: SyncPdfLocation) => void }>();
   let activeSyncId = '';
-  let pendingSyncId = '';
   let syncRequest = 0;
   interface CompileStatus {
     id: number;
@@ -184,9 +183,7 @@
         return;
       }
       releaseSync(activeSyncId);
-      releaseSync(pendingSyncId);
       activeSyncId = id;
-      pendingSyncId = '';
       bytes = response.slice(32);
       updating = true;
       compiledText = snapshot;
@@ -246,7 +243,7 @@
     }
     // The initially loaded PDF has no SyncTeX handle. Recompile once when the
     // editor opens so PDF-to-source synchronization works from the first click.
-    if (!disposed && !activeSyncId && !pendingSyncId && (bytes || stale)) void recompile();
+    if (!disposed && !activeSyncId && (bytes || stale)) void recompile();
   }
   onMount(() => {
     void startInitialCompile();
@@ -287,7 +284,6 @@
       );
     }
     releaseSync(activeSyncId);
-    releaseSync(pendingSyncId);
   });
 </script>
 
@@ -358,18 +354,11 @@
         onrendered={() => {
           updating = false;
           renderFailed = false;
-          if (pendingSyncId) {
-            releaseSync(activeSyncId);
-            activeSyncId = pendingSyncId;
-            pendingSyncId = '';
-          }
         }}
         onpdfsourcejump={jumpFromPdf}
         onrendererror={(_path, reason) => {
           updating = false;
           renderFailed = true;
-          releaseSync(pendingSyncId);
-          pendingSyncId = '';
           failedKey = currentKey;
           error = reason;
         }}

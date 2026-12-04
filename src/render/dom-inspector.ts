@@ -6,7 +6,17 @@ export interface DomInspector {
   invoke(action: string, params?: Record<string, unknown>): unknown;
 }
 
-export function createDomInspector(root: ParentNode): DomInspector {
+export interface DomInspectorOptions {
+  prefix?: string;
+  defaultSelector?: string;
+}
+
+export function createDomInspector(
+  root: ParentNode,
+  options: DomInspectorOptions = {},
+): DomInspector {
+  const prefix = options.prefix ?? 'frame';
+  const defaultSelector = options.defaultSelector ?? '*';
   const refs = new Map<string, Element>();
   const byElement = new WeakMap<Element, string>();
   let sequence = 0;
@@ -15,7 +25,7 @@ export function createDomInspector(root: ParentNode): DomInspector {
     const existing = byElement.get(element);
     if (existing && refs.get(existing) === element) return existing;
     if (refs.size > 5000) refs.clear();
-    const ref = `frame-${++sequence}`;
+    const ref = `${prefix}-${++sequence}`;
     refs.set(ref, element);
     byElement.set(element, ref);
     return ref;
@@ -93,11 +103,17 @@ export function createDomInspector(root: ParentNode): DomInspector {
   }
 
   function query(options: Record<string, unknown>) {
-    const search = typeof options.selector === 'string' ? options.selector.trim() : '*';
+    const search = typeof options.selector === 'string' ? options.selector.trim() : defaultSelector;
     if (!search) throw new Error('The selector must not be empty.');
     const limit = Math.max(1, Math.min(1000, Number(options.limit) || 200));
+    let elements: NodeListOf<Element>;
+    try {
+      elements = root.querySelectorAll(search);
+    } catch (error) {
+      throw new Error(`Invalid selector: ${String(error)}`, { cause: error });
+    }
     const nodes = [];
-    for (const node of root.querySelectorAll(search)) {
+    for (const node of elements) {
       if (options.includeHidden !== true && !visible(node)) continue;
       nodes.push(summary(node));
       if (nodes.length >= limit) break;
@@ -124,6 +140,13 @@ export function createDomInspector(root: ParentNode): DomInspector {
         backgroundColor: style.backgroundColor,
         fontFamily: style.fontFamily,
         fontSize: style.fontSize,
+        lineHeight: style.lineHeight,
+        marginTop: style.marginTop,
+        marginBottom: style.marginBottom,
+        paddingTop: style.paddingTop,
+        paddingBottom: style.paddingBottom,
+        rowGap: style.rowGap,
+        columnGap: style.columnGap,
         overflow: style.overflow,
         opacity: style.opacity,
         zIndex: style.zIndex,

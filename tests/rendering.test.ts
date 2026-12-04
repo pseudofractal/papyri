@@ -53,6 +53,15 @@ describe('failed-build source views', () => {
     expect(rendered.html).toContain('data-build-action="copy-log"');
     expect(rendered.html).toContain('data-build-mode="inspector"');
   });
+  it('escapes compiler names inside failed-build views', () => {
+    const rendered = renderSource(text, 'latex', {
+      path: '/work/broken.tex',
+      failure: { ...failure, language: 'latex', compiler: '<img src=x onerror=1>' },
+      mode: 'inline',
+    });
+    expect(rendered.html).not.toContain('<img src=x');
+    expect(rendered.html).toContain('&lt;img src=x onerror=1&gt;');
+  });
   it('escapes compiler output in both views', () => {
     const unsafe = parseBuildFailure(
       `Compilation failed. Typst compilation failed (exit status: 1):
