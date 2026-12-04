@@ -2,6 +2,19 @@ import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { readFile } from 'node:fs/promises';
 
+// Scroll offsets snap to device pixels, which are fractions of a CSS pixel on the
+// high-density mobile emulation, so a requested offset can read back one pixel short.
+const SCROLL_TOP_TOLERANCE_PX = 1;
+
+function expectScrollTopNear(
+  readScrollTop: () => Promise<number>,
+  expectedScrollTop: number,
+): Promise<void> {
+  return expect
+    .poll(async () => Math.abs((await readScrollTop()) - expectedScrollTop))
+    .toBeLessThanOrEqual(SCROLL_TOP_TOLERANCE_PX);
+}
+
 function pdfWithBundledResource(kind: 'cmap' | 'symbol' = 'cmap'): Buffer {
   const content =
     kind === 'symbol'
@@ -209,7 +222,14 @@ test('views PDFs offline with text, search, outline, links, zoom, and isolation'
   const unscaledFixtureWidth = 480;
   const zoomControl = page.getByRole('button', { name: /^Reset document zoom/ });
   const zoomPercent = async () => Number((await zoomControl.textContent())!.replace('%', ''));
-  const percentRoundingTolerance = 1;
+  // The zoom label is a whole percent (up to 0.5 off), and pdf.js rounds the fitted page width
+  // down to whole `--scale-round-x` steps, which are 3px at this mobile device pixel ratio.
+  const fitRoundingStepPx = await canvas.evaluate(
+    (element) => parseFloat(getComputedStyle(element).getPropertyValue('--scale-round-x')) || 1,
+  );
+  const labelRoundingPercent = 0.5;
+  const percentRoundingTolerance =
+    labelRoundingPercent + (fitRoundingStepPx / unscaledFixtureWidth) * 100;
   await expect
     .poll(async () => Math.abs((await zoomPercent()) - (fitted / unscaledFixtureWidth) * 100))
     .toBeLessThanOrEqual(percentRoundingTolerance);
@@ -373,7 +393,7 @@ test('scrolling a PDF keeps the current preview and position', async ({ page }) 
   await page.locator('.tab-select').filter({ hasText: 'linked.md' }).click();
   await page.locator('.tab-select').filter({ hasText: 'many-pages.pdf' }).click();
   await expect(frame.locator('#page-count')).toHaveText('of 200');
-  await expect.poll(() => viewer.evaluate((element) => element.scrollTop)).toBe(3500);
+  await expectScrollTopNear(() => viewer.evaluate((element) => element.scrollTop), 3500);
 });
 
 test('opens the command palette while the PDF preview has focus', async ({ page }) => {
@@ -423,8 +443,8 @@ test('preserves independent positions when the same PDF is shown in both panes',
   await expect(page.frameLocator('iframe').nth(1).locator('#page-count')).toHaveText('of 200');
   await first.evaluate((element) => (element.scrollTop = 2200));
   await second.evaluate((element) => (element.scrollTop = 6000));
-  await expect.poll(() => first.evaluate((element) => element.scrollTop)).toBe(2200);
-  await expect.poll(() => second.evaluate((element) => element.scrollTop)).toBe(6000);
+  await expectScrollTopNear(() => first.evaluate((element) => element.scrollTop), 2200);
+  await expectScrollTopNear(() => second.evaluate((element) => element.scrollTop), 6000);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page
     .getByRole('dialog', { name: 'Reading preferences' })
@@ -434,6 +454,6 @@ test('preserves independent positions when the same PDF is shown in both panes',
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   await expect(page.frameLocator('iframe').nth(0).locator('#page-count')).toHaveText('of 200');
   await expect(page.frameLocator('iframe').nth(1).locator('#page-count')).toHaveText('of 200');
-  await expect.poll(() => first.evaluate((element) => element.scrollTop)).toBe(2200);
-  await expect.poll(() => second.evaluate((element) => element.scrollTop)).toBe(6000);
+  await expectScrollTopNear(() => first.evaluate((element) => element.scrollTop), 2200);
+  await expectScrollTopNear(() => second.evaluate((element) => element.scrollTop), 6000);
 });

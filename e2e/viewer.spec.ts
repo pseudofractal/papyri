@@ -119,11 +119,10 @@ test('shows document toolbar controls only while a document is open', async ({ p
     page.getByRole('button', { name: 'Search document' }),
     page.getByRole('button', { name: 'Toggle split view' }),
   ];
+  // Copy raw lives in the editor strip, so the header never shows it.
   const copyRaw = page.getByRole('button', { name: 'Copy raw content of the active document' });
-  const narrow = (page.viewportSize()?.width ?? 0) <= 760;
   const expectCopyRaw = async (visible: boolean) => {
-    if (narrow) await expect(copyRaw).toBeHidden();
-    else if (visible) await expect(copyRaw).toBeVisible();
+    if (visible) await expect(copyRaw).toBeVisible();
     else await expect(copyRaw).toHaveCount(0);
   };
   const searchInput = page.getByRole('textbox', { name: 'Find in document', exact: true });
@@ -137,7 +136,7 @@ test('shows document toolbar controls only while a document is open', async ({ p
     .setInputFiles(markdownFile('# Notes\n', 'notes.md'));
   await expect(editSource).toBeVisible();
   for (const action of documentActions) await expect(action).toBeVisible();
-  await expectCopyRaw(true);
+  await expectCopyRaw(false);
   await documentActions[0].click();
   await expect(searchInput).toBeVisible();
   await page.getByRole('button', { name: 'Close notes.md' }).click();
@@ -1761,9 +1760,11 @@ test('suppresses WebKit navigation menus in the app and document preview', async
 });
 
 test('opens context menus for app chrome, tabs, files, and documents', async ({ page }) => {
-  test.skip((page.viewportSize()?.width ?? 0) < 700, 'Context menus are desktop interactions.');
   await page.goto('/');
   const frame = page.frameLocator('iframe');
+  // Narrow layouts hide the explorer behind a toggle, so reveal it before using its rows.
+  if (!(await page.locator('.file-row[data-path]').first().isVisible()))
+    await page.getByRole('button', { name: 'Toggle explorer', exact: true }).click();
   await expect(frame.getByRole('heading', { name: 'Papyri' })).toBeVisible();
   const menu = page.getByRole('menu', { name: 'Context actions' });
 
@@ -1783,6 +1784,9 @@ test('opens context menus for app chrome, tabs, files, and documents', async ({ 
     .click({ button: 'right' });
   await expect(menu.getByRole('menuitem', { name: 'Open', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
+  // The narrow explorer overlay stays open and covers the preview, so close it again.
+  if ((page.viewportSize()?.width ?? 0) < 700)
+    await page.getByRole('button', { name: 'Toggle explorer', exact: true }).click();
 
   await frame.locator('p').first().click({ button: 'right' });
   await expect(menu.getByRole('menuitem', { name: /Copy raw source/ })).toBeVisible();
@@ -3420,8 +3424,7 @@ test('does not offer LaTeX math completions outside Markdown math', async ({ pag
   ).toHaveCount(0);
 });
 
-test('recompiles LaTeX drafts while retaining the previous PDF', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'PDF pointer-to-source synchronization is covered by the desktop project.');
+test('recompiles LaTeX drafts while retaining the previous PDF', async ({ page }) => {
   const pdf = (await readFile('e2e/fixtures/paged.pdf')).toString('base64');
   await page.route('**/', async (route) => {
     const response = await route.fetch();
@@ -3485,19 +3488,21 @@ test('recompiles LaTeX drafts while retaining the previous PDF', async ({ page, 
   await expect(frame.contentFrame().locator('.page canvas').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Recompile' })).toBeEnabled();
   await expect(page.getByText(/Compiling · .*Stale/)).toHaveCount(0);
-  await frame
-    .contentFrame()
-    .locator('.page')
-    .first()
-    .click({ position: { x: 20, y: 20 } });
+  // The startup recompile runs after the initial read. Clicks made while it is compiling
+  // or rendering are ignored, so retry the (idempotent) click until the sync request lands.
   await expect
-    .poll(() =>
-      page.evaluate(() =>
+    .poll(async () => {
+      await frame
+        .contentFrame()
+        .locator('.page')
+        .first()
+        .click({ position: { x: 20, y: 20 } });
+      return page.evaluate(() =>
         (window as unknown as { syncRequests: Record<string, unknown>[] }).syncRequests.some(
           (item) => item.page === 1,
         ),
-      ),
-    )
+      );
+    })
     .toBe(true);
   await expect
     .poll(() => page.evaluate(() => window.getSelection()?.anchorNode?.parentElement?.textContent))
@@ -3516,7 +3521,9 @@ test('recompiles LaTeX drafts while retaining the previous PDF', async ({ page, 
     () => ((window as unknown as { compileRequests: string[] }).compileRequests = []),
   );
   await frame.evaluate((element) => element.setAttribute('data-old-pdf', 'yes'));
-  await editor.fill('Draft one');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('Draft one');
   await expect(page.getByText('Stale', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Recompile' }).click();
   await expect(page.getByText(/Compiling · .*Stale/)).toBeVisible();
@@ -3743,4 +3750,102 @@ test('remembers expanded folders and the working directory separately from the t
   await chapters.click({ button: 'right' });
   await expect(chapters).toHaveClass(/working/);
   await expect(page.getByRole('menuitem', { name: 'Open folder' })).toBeVisible();
+});
+
+test('shows a sandboxed math popover under the math source when live preview is off', async ({
+  page,
+}) => {
+  await page.route('**/', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace('__TAURI_SCRIPT_NONCE__', 'testnonce'),
+    });
+  });
+  await page.addInitScript(() => {
+    const file = { text: '# Notes\n\nPlain text\n\n$$\\frac{1}{2', stamp: '1' };
+    Object.defineProperty(window, '__PAPYRI_HOST_TOKEN__', { value: 'test-token' });
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: async (command: string) => {
+          if (command === 'initial_path') return { path: '/notes.md', directory: false };
+          if (command === 'read_document') return { ...file };
+          if (command === 'document_stamp') return file.stamp;
+          if (command === 'list_directory') return [];
+          throw new Error(`Unavailable native command: ${command}`);
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Edit source' }).click();
+  const editor = page.getByRole('textbox', { name: 'Source editor' });
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  // Live preview is on by default, so the inline math preview box stays hidden.
+  await expect(page.getByRole('region', { name: 'Math preview' })).toHaveCount(0);
+
+  // Turning off live preview shows a floating popover for the math under the cursor.
+  await page.getByRole('button', { name: 'Hide live preview' }).click();
+  const popover = page.getByRole('region', { name: 'Math preview' });
+  await expect(popover).toBeVisible();
+  const frame = popover.locator('iframe');
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(frame.contentFrame().locator('.katex')).toBeVisible();
+
+  // Moving the cursor back to plain text removes the popover once the pointer is off the math.
+  await editor.click();
+  await page.keyboard.press('Control+Home');
+  await page.mouse.move(0, 0);
+  await expect(popover).toHaveCount(0);
+
+  // Hovering the math source shows the same popover without moving the cursor.
+  await page.locator('.cm-line', { hasText: '\\frac' }).hover();
+  await expect(popover).toBeVisible();
+  await expect(popover.locator('iframe').contentFrame().locator('.katex')).toBeVisible();
+
+  // Leaving the editor clears the hover popover.
+  await page.mouse.move(0, 0);
+  await expect(popover).toHaveCount(0);
+});
+
+test('renders Typst math preview snippets via the desktop command when preview is off', async ({
+  page,
+}) => {
+  await page.route('**/', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace('__TAURI_SCRIPT_NONCE__', 'testnonce'),
+    });
+  });
+  await page.addInitScript(() => {
+    const file = { text: '= Typst\n\n$ a^2 + b^2 = c^2 $', stamp: '1' };
+    Object.defineProperty(window, '__PAPYRI_HOST_TOKEN__', { value: 'test-token' });
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: async (command: string, args: Record<string, unknown>) => {
+          if (command === 'initial_path') return { path: '/paper.typ', directory: false };
+          if (command === 'read_document') return { ...file };
+          if (command === 'document_stamp') return file.stamp;
+          if (command === 'list_directory') return [];
+          if (command === 'compile_typst') return { pdf: [], source: null };
+          if (command === 'compile_typst_math') {
+            return `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="24"><text data-expr="${String(args.expression)}">ok</text></svg>`;
+          }
+          throw new Error(`Unavailable native command: ${command}`);
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Edit source' }).click();
+  await page.getByRole('button', { name: 'Hide live preview' }).click();
+  const editor = page.getByRole('textbox', { name: 'Source editor' });
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('ArrowLeft');
+  const box = page.getByRole('region', { name: 'Math preview' });
+  await expect(box).toBeVisible();
+  await expect(box.locator('iframe').contentFrame().locator('svg text')).toHaveText('ok');
 });
