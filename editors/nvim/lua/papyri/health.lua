@@ -1,6 +1,12 @@
 --- `:checkhealth papyri` entry point.
 local M = {}
 
+-- The state probe gives up after its request timeout; the outer wait is slightly longer so
+-- a late reply still lands before the check reports the socket as unresponsive.
+local PROBE_REQUEST_TIMEOUT_MS = 1000
+local PROBE_WAIT_MS = 1500
+local PROBE_POLL_MS = 10
+
 local function lsp_status(name)
   if vim.fn.executable(name) == 1 then
     vim.health.ok('`' .. name .. '` found on PATH')
@@ -21,10 +27,10 @@ local function probe(socket_path)
     done = true
     state = result
     failure = err
-  end, 1000)
-  vim.wait(1500, function()
+  end, PROBE_REQUEST_TIMEOUT_MS)
+  vim.wait(PROBE_WAIT_MS, function()
     return done
-  end, 10)
+  end, PROBE_POLL_MS)
   client:close()
   return state, failure
 end

@@ -41,10 +41,18 @@ local function byte_column(line, character)
   return #line
 end
 
---- Run the user's focus command, if configured.
+--- Run the user's focus command, if configured. A failing Lua function is
+--- reported instead of being dropped; shell command failures surface through jobstart.
 function M.focus(command)
   if type(command) == 'function' then
-    pcall(command)
+    local ok, failure = pcall(command)
+    if not ok then
+      vim.notify(
+        'focus_command failed: ' .. tostring(failure),
+        vim.log.levels.WARN,
+        { title = 'papyri.nvim' }
+      )
+    end
     return
   end
   if type(command) == 'string' and command ~= '' then

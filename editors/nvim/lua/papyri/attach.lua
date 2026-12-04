@@ -49,6 +49,10 @@ function Session.new(config, client, notify, ensure_connection)
     notify = notify,
     ensure_connection = ensure_connection,
     owner = new_owner(),
+    -- Document the preview this session wants, and the attempt currently in flight.
+    desired = nil,
+    opening = nil,
+    suppressed = nil,
   }, Session)
   clear(self)
   return self
@@ -209,7 +213,10 @@ function Session:ensure_typst_path(bufnr)
   end
   local known = path ~= nil and vim.tbl_contains(self.confirmed.paths, path)
   local current = typst.ensure_path(self.confirmed, bufnr, constants.MAX_TYPST_PATHS, function()
-    self.notify('Papyri tracks at most 64 Typst files per project.', vim.log.levels.WARN)
+    self.notify(
+      'Papyri tracks at most ' .. constants.MAX_TYPST_PATHS .. ' Typst files per project.',
+      vim.log.levels.WARN
+    )
   end)
   if current and not known then
     self.confirmed.unregistered[current] = true
@@ -260,6 +267,15 @@ local function matches(remote, owner, target)
     and type(remote.paths) == 'table'
 end
 
+--- Whether `left` and `right` name the same document in the same preview root.
+local function is_same_document(left, right)
+  return left.root == right.root
+    and left.kind == right.kind
+    and left.buf == right.buf
+    and left.path == right.path
+end
+
+--- Attach the desired document, reusing the confirmed preview when possible.
 function Session:open_desired()
   local target = self.desired
   if not target or self.opening then
@@ -267,178 +283,194 @@ function Session:open_desired()
   end
 
   local options = target.options
-  if
-    self.confirmed
-    and self.confirmed.target.root == target.root
-    and self.confirmed.target.kind == target.kind
-    and self.confirmed.target.buf == target.buf
-    and self.confirmed.target.path == target.path
-    and (self.confirmed.target == target or not options.force)
-  then
-    self.confirmed.target = target
+  local confirmed = self.confirmed
+  local reuses_confirmed = confirmed ~= nil
+    and is_same_document(confirmed.target, target)
+    and (confirmed.target == target or not options.force)
+  if reuses_confirmed then
+    confirmed.target = target
     if options.reveal then
       self:reveal(true)
     end
     return
   end
 
-  local attempt = { target = target }
+  local attempt = { target = target, options = options, sent = false }
   self.opening = attempt
-  local function finish()
-    self.opening = nil
-    if self:is_ready() then
-      self:schedule_update()
-    elseif self.desired ~= target then
-      self:open_desired()
-    end
-  end
-
-  local function reject()
-    if self.desired == target then
-      self.desired = self.confirmed and self.confirmed.target
-    end
-    finish()
-  end
-
-  local function confirm(remote, documents)
-    reset_attachment(self)
-    self.confirmed = {
-      target = target,
-      revision = remote.revision or 0,
-      paths = vim.deepcopy(remote.paths),
-      sent = {},
-      unregistered = {},
-    }
-    for _, document in ipairs(documents) do
-      self.confirmed.sent[document.path] = document.text
-    end
-    self.suppressed = nil
-    if self.desired == target and not options.quiet then
-      self.notify('Attached ' .. text.display(target.root) .. ' to Papyri.')
-    end
-    start_heartbeat(self)
-    finish()
-    if self.desired == target then
-      self:reveal(options.reveal == true)
-    end
-  end
-
+  -- Restores and automatic attaches may reach a running Papyri but never launch one.
+  local allow_launch = not options.restore and options.automatic ~= true
   self.ensure_connection(function(err)
+    self:start_attach(attempt, err)
+  end, target.path, allow_launch)
+end
+
+--- Continue an attempt once its connection attempt has finished.
+function Session:start_attach(attempt, connect_error)
+  if self.opening ~= attempt then
+    return
+  end
+  local target = attempt.target
+  if connect_error then
+    if not attempt.options.quiet then
+      self.notify('Papyri is unavailable: ' .. connect_error, vim.log.levels.ERROR)
+    end
+    self.opening = nil
+    target.options = {
+      quiet = true,
+      restore = true,
+      automatic = attempt.options.automatic,
+    }
+    if not self.client.closed then
+      self.client:schedule_reconnect()
+    end
+    return
+  end
+  if not vim.api.nvim_buf_is_loaded(target.buf) then
+    self:reject_attempt(attempt)
+    return
+  end
+  attempt.attached_paths, attempt.documents = self:snapshot(target)
+  self:send_attach(attempt, attempt.options.takeover == true)
+end
+
+--- Leave the current attempt, then continue with a newer desired target if one arrived.
+function Session:finish_attempt(attempt)
+  self.opening = nil
+  if self:is_ready() then
+    self:schedule_update()
+  elseif self.desired ~= attempt.target then
+    self:open_desired()
+  end
+end
+
+function Session:reject_attempt(attempt)
+  if self.desired == attempt.target then
+    self.desired = self.confirmed and self.confirmed.target
+  end
+  self:finish_attempt(attempt)
+end
+
+function Session:confirm_attempt(attempt, remote)
+  local target = attempt.target
+  local options = attempt.options
+  reset_attachment(self)
+  self.confirmed = {
+    target = target,
+    revision = remote.revision or 0,
+    paths = vim.deepcopy(remote.paths),
+    sent = {},
+    unregistered = {},
+  }
+  for _, document in ipairs(attempt.documents) do
+    self.confirmed.sent[document.path] = document.text
+  end
+  self.suppressed = nil
+  if self.desired == target and not options.quiet then
+    self.notify('Attached ' .. text.display(target.root) .. ' to Papyri.')
+  end
+  start_heartbeat(self)
+  self:finish_attempt(attempt)
+  if self.desired == target then
+    self:reveal(options.reveal == true)
+  end
+end
+
+--- Ask for the daemon's state after an ambiguous attach reply, so ownership is not guessed.
+function Session:reconcile_attempt(attempt)
+  local target = attempt.target
+  -- Keep edits paused until an ordered state query identifies the document.
+  self.client:request('state', {}, function(state_error, state)
     if self.opening ~= attempt then
       return
     end
-    if err then
-      if not options.quiet then
-        self.notify('Papyri is unavailable: ' .. err, vim.log.levels.ERROR)
-      end
-      self.opening = nil
-      target.options = { quiet = true, restore = true }
-      if not self.client.closed then
-        self.client:schedule_reconnect()
-      end
+    local observed = type(state) == 'table' and state.attachment
+    if matches(observed, self.owner, target) then
+      self:confirm_attempt(attempt, observed)
       return
     end
-    if not vim.api.nvim_buf_is_loaded(target.buf) then
-      reject()
+    self.notify(
+      state_error or 'Papyri could not confirm the requested preview.',
+      vim.log.levels.WARN
+    )
+    if type(observed) ~= 'table' then
+      -- The desktop might still hold either lease. Release our owner before
+      -- processing a newer selection on this socket.
+      local queued = self.desired ~= target and self.desired or nil
+      self:stop(false, true)
+      self.desired = queued
+      self:open_desired()
       return
     end
+    if self.confirmed and matches(observed, self.owner, self.confirmed.target) then
+      self:merge_state(observed)
+    else
+      clear(self)
+    end
+    self:reject_attempt(attempt)
+  end)
+end
 
-    local attached_paths, documents = self:snapshot(target)
-    local function reconcile()
-      -- Keep edits paused until an ordered state query identifies the document.
-      self.client:request('state', {}, function(state_error, state)
+--- Send `preview.attach` for an attempt and settle it from the reply.
+function Session:send_attach(attempt, takeover)
+  local target = attempt.target
+  local options = attempt.options
+  attempt.sent = true
+  local params = {
+    owner = self.owner,
+    kind = target.kind,
+    path = target.root,
+    paths = attempt.attached_paths,
+    takeover = takeover,
+    documents = #attempt.documents > 0 and attempt.documents or nil,
+  }
+  self.client:request('preview.attach', params, function(request_error, result, info)
+    if self.opening ~= attempt then
+      return
+    end
+    local remote = type(result) == 'table' and result.attachment
+    if not request_error and matches(remote, self.owner, target) then
+      self:confirm_attempt(attempt, remote)
+      return
+    end
+    if (info and info.code == 'timeout') or not request_error then
+      self:reconcile_attempt(attempt)
+      return
+    end
+    attempt.sent = false
+    if self.desired ~= target then
+      self:finish_attempt(attempt)
+      return
+    end
+    if is_transport_error(request_error, info) and #attempt.documents > 0 then
+      attempt.documents = {}
+      self:warn_transport()
+      self:send_attach(attempt, takeover)
+      return
+    end
+    local owned_elsewhere = (info and info.code == 'attachment-replaced')
+      or (request_error and request_error:find('attached to', 1, true))
+    if owned_elsewhere then
+      clear(self)
+    end
+    if owned_elsewhere and not takeover and not options.restore then
+      handle_takeover(self, function(accepted)
         if self.opening ~= attempt then
           return
         end
-        local observed = type(state) == 'table' and state.attachment
-        if matches(observed, self.owner, target) then
-          confirm(observed, documents)
-          return
-        end
-        self.notify(
-          state_error or 'Papyri could not confirm the requested preview.',
-          vim.log.levels.WARN
-        )
-        if type(observed) ~= 'table' then
-          -- The desktop might still hold either lease. Release our owner before
-          -- processing a newer selection on this socket.
-          local queued = self.desired ~= target and self.desired or nil
-          self:stop(false, true)
-          self.desired = queued
-          self:open_desired()
-          return
-        end
-        if self.confirmed and matches(observed, self.owner, self.confirmed.target) then
-          self:merge_state(observed)
+        if accepted and self.client.connected then
+          attempt.attached_paths, attempt.documents = self:snapshot(target)
+          self:send_attach(attempt, true)
         else
-          clear(self)
+          self:reject_attempt(attempt)
         end
-        reject()
       end)
+      return
     end
-
-    local function send(takeover)
-      attempt.sent = true
-      local params = {
-        owner = self.owner,
-        kind = target.kind,
-        path = target.root,
-        paths = attached_paths,
-        takeover = takeover,
-        documents = #documents > 0 and documents or nil,
-      }
-      self.client:request('preview.attach', params, function(request_error, result, info)
-        if self.opening ~= attempt then
-          return
-        end
-        local remote = type(result) == 'table' and result.attachment
-        if not request_error and matches(remote, self.owner, target) then
-          confirm(remote, documents)
-          return
-        end
-        if (info and info.code == 'timeout') or not request_error then
-          reconcile()
-          return
-        end
-        attempt.sent = false
-        if self.desired ~= target then
-          finish()
-          return
-        end
-        if is_transport_error(request_error, info) and #documents > 0 then
-          documents = {}
-          self:warn_transport()
-          send(takeover)
-          return
-        end
-        local owned_elsewhere = (info and info.code == 'attachment-replaced')
-          or (request_error and request_error:find('attached to', 1, true))
-        if owned_elsewhere then
-          clear(self)
-        end
-        if owned_elsewhere and not takeover and not options.restore then
-          handle_takeover(self, function(accepted)
-            if self.opening ~= attempt then
-              return
-            end
-            if accepted and self.client.connected then
-              attached_paths, documents = self:snapshot(target)
-              send(true)
-            else
-              reject()
-            end
-          end)
-          return
-        end
-        if not (options.restore and owned_elsewhere) then
-          local message = 'Papyri attach failed: ' .. request_error
-          self.notify(message, vim.log.levels.ERROR)
-        end
-        reject()
-      end)
+    if not (options.restore and owned_elsewhere) then
+      self.notify('Papyri attach failed: ' .. request_error, vim.log.levels.ERROR)
     end
-    send(options.takeover == true)
-  end, target.path, not options.restore)
+    self:reject_attempt(attempt)
+  end)
 end
 
 function Session:snapshot(target)
@@ -786,7 +818,7 @@ function Session:on_buf_enter(bufnr)
       return
     end
     if not self.desired or self.desired.buf ~= current then
-      self:attach(current, { quiet = true })
+      self:attach(current, { quiet = true, automatic = true })
     end
   end)
 end
