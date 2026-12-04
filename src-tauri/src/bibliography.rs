@@ -363,8 +363,24 @@ fn fetch_page(
 
 fn attr_value(tag: &str, name: &str) -> Option<String> {
   let lower = tag.to_ascii_lowercase();
-  let position = lower.find(&format!("{name}="))?;
-  let rest = tag[position + name.len() + 1..].trim_start();
+  let mut search = 0;
+  let value_start = loop {
+    let offset = lower[search..].find(name)?;
+    let position = search + offset;
+    let boundary_before = position == 0
+      || lower[..position]
+        .chars()
+        .next_back()
+        .is_some_and(|character| character.is_whitespace());
+    let after_name = &lower[position + name.len()..];
+    let trimmed = after_name.trim_start();
+    if boundary_before && trimmed.starts_with('=') {
+      let whitespace = after_name.len() - trimmed.len();
+      break position + name.len() + whitespace + 1;
+    }
+    search = position + name.len();
+  };
+  let rest = tag[value_start..].trim_start();
   let quote = rest.chars().next()?;
   if quote == '"' || quote == '\'' {
     let end = rest[1..].find(quote)?;
@@ -382,7 +398,13 @@ fn meta_content(html: &str, name: &str) -> Option<String> {
   let mut search = 0;
   while let Some(offset) = lower[search..].find(name) {
     let position = search + offset;
-    let start = lower[..position].rfind("<meta").unwrap_or(position);
+    search = position + name.len();
+    let Some(start) = lower[..position].rfind("<meta") else {
+      continue;
+    };
+    if lower[start..position].contains('>') {
+      continue;
+    }
     let end = lower[position..]
       .find('>')
       .map(|offset| position + offset)
@@ -391,7 +413,6 @@ fn meta_content(html: &str, name: &str) -> Option<String> {
     if let Some(content) = attr_value(tag, "content") {
       return Some(content);
     }
-    search = position + name.len();
   }
   None
 }
@@ -530,13 +551,33 @@ fn download_resource(
   }
 }
 
-/// Download PDFs or landing-page HTML for fetched references into `<cwd>/references`.
+fn resolve_download_directory(directory: Option<&str>) -> Result<PathBuf, String> {
+  let base = match directory.map(str::trim).filter(|value| !value.is_empty()) {
+    Some(path) => {
+      let candidate = Path::new(path);
+      let metadata = fs::metadata(candidate)
+        .map_err(|error| format!("Could not access bibliography directory {path}: {error}"))?;
+      if !metadata.is_dir() {
+        return Err(format!("Bibliography path is not a directory: {path}"));
+      }
+      crate::platform::strip_verbatim(
+        &fs::canonicalize(candidate)
+          .map_err(|error| format!("Could not resolve bibliography directory {path}: {error}"))?,
+      )
+    }
+    None => std::env::current_dir()
+      .map_err(|error| format!("Could not determine the current working directory: {error}"))?,
+  };
+  Ok(base.join("references"))
+}
+
+/// Download PDFs or landing-page HTML for fetched references into `<directory>/references`
+/// (falling back to `<cwd>/references` when no directory is supplied).
 pub fn download_resources(
   resources: Vec<ReferenceResource>,
+  directory: Option<String>,
 ) -> Result<DownloadedResources, String> {
-  let directory = std::env::current_dir()
-    .map_err(|error| format!("Could not determine the current working directory: {error}"))?
-    .join("references");
+  let directory = resolve_download_directory(directory.as_deref())?;
   fs::create_dir_all(&directory)
     .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
   let client = reqwest::blocking::Client::builder()
@@ -959,5 +1000,26 @@ mod tests {
       citation_pdf_url(relative, "https://example.org/article"),
       Some("https://example.org/files/paper.pdf".into())
     );
+    let spaced = r#"<meta name="citation_pdf_url" data-content="wrong" content = "https://example.org/spaced.pdf">"#;
+    assert_eq!(
+      citation_pdf_url(spaced, "https://example.org/article"),
+      Some("https://example.org/spaced.pdf".into())
+    );
+    let outside_meta = r#"<html><head><meta name="description" content="ignored"></head><body><p data-content="https://evil.example/bad.pdf">citation_pdf_url</p></body></html>"#;
+    assert_eq!(
+      citation_pdf_url(outside_meta, "https://example.org/article"),
+      None
+    );
+  }
+
+  #[test]
+  fn resolves_explicit_bibliography_download_directory() {
+    let temp = std::env::temp_dir().join(format!("papyri-bib-dir-{}", std::process::id()));
+    fs::create_dir_all(&temp).expect("temp dir should be created");
+    let resolved =
+      resolve_download_directory(Some(temp.to_string_lossy().as_ref())).expect("should resolve");
+    assert!(resolved.ends_with("references"));
+    assert!(resolve_download_directory(Some("/nonexistent-papyri-dir-12345")).is_err());
+    fs::remove_dir_all(&temp).ok();
   }
 }
