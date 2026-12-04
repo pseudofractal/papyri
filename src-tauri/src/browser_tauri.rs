@@ -4,7 +4,11 @@
 //! uses the same Tauri multi-webview API on the other desktop platforms so the
 //! panel, tabs, navigation, zoom, DOM bridge, and popups behave consistently.
 
-use serde::Serialize;
+use crate::browser_common::{
+  browser_log, clamp_zoom, insert_quote_script, is_allowed_navigation, is_allowed_url,
+  normalize_site, normalize_url, site_home, wikipedia_search_url, BrowserState, BROWSER_EVENT,
+  DEFAULT_URL, SITE_WIKIPEDIA,
+};
 use serde_json::Value;
 use std::{
   collections::HashMap,
@@ -17,83 +21,72 @@ use tauri::{
   AppHandle, Emitter, LogicalPosition, LogicalSize, Rect, WebviewUrl, Window,
 };
 
-pub const BROWSER_EVENT: &str = "papyri://browser";
-pub const DEFAULT_URL: &str = "https://chatgpt.com/";
-
-pub const SITE_CHATGPT: &str = "chatgpt";
-pub const SITE_WIKIPEDIA: &str = "wikipedia";
-pub const SITE_GEMINI: &str = "gemini";
-
-const MIN_ZOOM: f64 = 0.25;
-const MAX_ZOOM: f64 = 5.0;
 const DOM_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(target_os = "macos")]
 const DATA_STORE_ID: [u8; 16] = *b"papyri-browser01";
 
-fn site_home(site: &str) -> Option<&'static str> {
-  match site {
-    SITE_CHATGPT => Some("https://chatgpt.com/"),
-    SITE_WIKIPEDIA => Some("https://en.wikipedia.org/wiki/Main_Page"),
-    SITE_GEMINI => Some("https://gemini.google.com/"),
-    _ => None,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NavDirection {
+  Back,
+  Forward,
+}
+
+#[derive(Clone, Debug)]
+struct SiteHistory {
+  entries: Vec<String>,
+  index: usize,
+  pending: Option<NavDirection>,
+}
+
+impl SiteHistory {
+  fn new(home: &str) -> Self {
+    Self {
+      entries: vec![home.to_string()],
+      index: 0,
+      pending: None,
+    }
   }
-}
 
-fn normalize_site(site: &str) -> Result<String, String> {
-  let site = site.trim();
-  if site_home(site).is_some() {
-    Ok(site.to_string())
-  } else {
-    Err(format!("Unknown browser site: {site}"))
+  fn record(&mut self, url: &str) {
+    if url.is_empty() {
+      return;
+    }
+    if self.pending.take().is_some() {
+      return;
+    }
+    if self.entries.get(self.index).map(String::as_str) == Some(url) {
+      return;
+    }
+    self.entries.truncate(self.index + 1);
+    self.entries.push(url.to_string());
+    self.index = self.entries.len() - 1;
   }
-}
 
-fn clamp_zoom(zoom: f64) -> f64 {
-  if zoom.is_finite() {
-    zoom.clamp(MIN_ZOOM, MAX_ZOOM)
-  } else {
-    1.0
+  fn request_back(&mut self) -> bool {
+    if self.index == 0 {
+      return false;
+    }
+    self.index -= 1;
+    self.pending = Some(NavDirection::Back);
+    true
   }
-}
 
-fn is_allowed_url(url: &str) -> bool {
-  let trimmed = url.trim();
-  let lower = trimmed.to_ascii_lowercase();
-  !trimmed.is_empty()
-    && ["https://", "http://", "about:blank"]
-      .iter()
-      .any(|prefix| lower.starts_with(prefix))
-}
-
-fn is_allowed_navigation(url: &str) -> bool {
-  is_allowed_url(url) || url.starts_with("blob:") || url.starts_with("data:")
-}
-
-fn normalize_url(url: &str) -> Result<String, String> {
-  let trimmed = url.trim();
-  if !is_allowed_url(trimmed) {
-    return Err("Only HTTP and HTTPS addresses are supported in the browser panel.".into());
+  fn request_forward(&mut self) -> bool {
+    if self.index + 1 >= self.entries.len() {
+      return false;
+    }
+    self.index += 1;
+    self.pending = Some(NavDirection::Forward);
+    true
   }
-  Ok(trimmed.to_string())
-}
 
-fn browser_log(message: impl AsRef<str>) {
-  if cfg!(debug_assertions) {
-    eprintln!("[browser] {}", message.as_ref());
+  fn can_go_back(&self) -> bool {
+    self.index > 0
   }
-}
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BrowserState {
-  site: String,
-  url: String,
-  title: String,
-  loading: bool,
-  can_go_back: bool,
-  can_go_forward: bool,
-  zoom: f64,
-  error: Option<String>,
+  fn can_go_forward(&self) -> bool {
+    self.index + 1 < self.entries.len()
+  }
 }
 
 struct Host {
@@ -102,6 +95,7 @@ struct Host {
   data_dir: PathBuf,
   views: HashMap<String, Webview>,
   active: Arc<Mutex<Option<String>>>,
+  history: Arc<Mutex<HashMap<String, SiteHistory>>>,
   zoom: Arc<Mutex<f64>>,
   bounds: (f64, f64, f64, f64),
   visible: bool,
@@ -123,13 +117,28 @@ fn with_host<T>(action: impl FnOnce(&mut Host) -> Result<T, String>) -> Result<T
 fn emit_state(
   app: &AppHandle,
   active: &Arc<Mutex<Option<String>>>,
+  history: &Arc<Mutex<HashMap<String, SiteHistory>>>,
   site: &str,
   view: &Webview,
   title: String,
   loading: bool,
+  record_url: bool,
   zoom: f64,
   error: Option<String>,
 ) {
+  let url = view.url().map(|url| url.to_string()).unwrap_or_default();
+  let (can_go_back, can_go_forward) = history
+    .lock()
+    .map(|mut map| {
+      let entry = map
+        .entry(site.to_string())
+        .or_insert_with(|| SiteHistory::new(site_home(site).unwrap_or(&url)));
+      if record_url {
+        entry.record(&url);
+      }
+      (entry.can_go_back(), entry.can_go_forward())
+    })
+    .unwrap_or((false, false));
   if active
     .lock()
     .map(|value| value.as_deref() != Some(site))
@@ -139,11 +148,11 @@ fn emit_state(
   }
   let state = BrowserState {
     site: site.to_string(),
-    url: view.url().map(|url| url.to_string()).unwrap_or_default(),
+    url,
     title,
     loading,
-    can_go_back: true,
-    can_go_forward: false,
+    can_go_back,
+    can_go_forward,
     zoom,
     error,
   };
@@ -167,6 +176,7 @@ pub fn install(
     data_dir,
     views: HashMap::new(),
     active: Arc::new(Mutex::new(None)),
+    history: Arc::new(Mutex::new(HashMap::new())),
     zoom: Arc::new(Mutex::new(1.0)),
     bounds: (0.0, 0.0, 1.0, 1.0),
     visible: false,
@@ -193,9 +203,15 @@ impl Host {
       .map_err(|error| format!("Invalid browser address: {error}"))?;
     let label = format!("papyri-browser-{site}");
     let active = self.active.clone();
+    let history = self.history.clone();
     let zoom = self.zoom.clone();
     let app = self.app.clone();
     let site_id = site.to_string();
+    if let Ok(mut map) = history.lock() {
+      map
+        .entry(site_id.clone())
+        .or_insert_with(|| SiteHistory::new(home));
+    }
     let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url))
       .initialization_script(include_str!("browser_dom.js"))
       .on_navigation(|url| is_allowed_navigation(url.as_str()))
@@ -236,6 +252,7 @@ impl Host {
       .on_page_load({
         let app = app.clone();
         let active = active.clone();
+        let history = history.clone();
         let zoom = zoom.clone();
         let site_id = site_id.clone();
         move |view, payload| {
@@ -244,10 +261,12 @@ impl Host {
           emit_state(
             &app,
             &active,
+            &history,
             &site_id,
             &view,
             String::new(),
             loading,
+            !loading,
             value,
             None,
           );
@@ -256,11 +275,14 @@ impl Host {
       .on_document_title_changed({
         let app = app.clone();
         let active = active.clone();
+        let history = history.clone();
         let zoom = zoom.clone();
         let site_id = site_id.clone();
         move |view, title| {
           let value = zoom.lock().map(|value| *value).unwrap_or(1.0);
-          emit_state(&app, &active, &site_id, &view, title, false, value, None);
+          emit_state(
+            &app, &active, &history, &site_id, &view, title, false, true, value, None,
+          );
         }
       });
     #[cfg(target_os = "windows")]
@@ -311,9 +333,11 @@ impl Host {
       emit_state(
         &self.app,
         &self.active,
+        &self.history,
         site,
         view,
         String::new(),
+        false,
         false,
         value,
         None,
@@ -423,12 +447,38 @@ pub fn browser_navigate(app: AppHandle, url: String) -> Result<(), String> {
 pub fn browser_back(app: AppHandle) -> Result<(), String> {
   with_host(|host| {
     let _ = &app;
-    let view = host
-      .active_view()
+    let site = host
+      .active
+      .lock()
+      .ok()
+      .and_then(|site| site.clone())
       .ok_or_else(|| "No website tab is active.".to_string())?;
+    let view = host
+      .views
+      .get(&site)
+      .ok_or_else(|| "No website tab is active.".to_string())?;
+    if let Ok(mut map) = host.history.lock() {
+      if let Some(entry) = map.get_mut(&site) {
+        entry.request_back();
+      }
+    }
     view
       .eval("history.back()")
-      .map_err(|error| error.to_string())
+      .map_err(|error| error.to_string())?;
+    let value = host.zoom.lock().map(|value| *value).unwrap_or(1.0);
+    emit_state(
+      &host.app,
+      &host.active,
+      &host.history,
+      &site,
+      view,
+      String::new(),
+      false,
+      false,
+      value,
+      None,
+    );
+    Ok(())
   })
 }
 
@@ -436,12 +486,38 @@ pub fn browser_back(app: AppHandle) -> Result<(), String> {
 pub fn browser_forward(app: AppHandle) -> Result<(), String> {
   with_host(|host| {
     let _ = &app;
-    let view = host
-      .active_view()
+    let site = host
+      .active
+      .lock()
+      .ok()
+      .and_then(|site| site.clone())
       .ok_or_else(|| "No website tab is active.".to_string())?;
+    let view = host
+      .views
+      .get(&site)
+      .ok_or_else(|| "No website tab is active.".to_string())?;
+    if let Ok(mut map) = host.history.lock() {
+      if let Some(entry) = map.get_mut(&site) {
+        entry.request_forward();
+      }
+    }
     view
       .eval("history.forward()")
-      .map_err(|error| error.to_string())
+      .map_err(|error| error.to_string())?;
+    let value = host.zoom.lock().map(|value| *value).unwrap_or(1.0);
+    emit_state(
+      &host.app,
+      &host.active,
+      &host.history,
+      &site,
+      view,
+      String::new(),
+      false,
+      false,
+      value,
+      None,
+    );
+    Ok(())
   })
 }
 
@@ -504,68 +580,6 @@ pub fn browser_set_zoom(app: AppHandle, zoom: f64) -> Result<(), String> {
   })
 }
 
-fn insert_quote_script(text: &str) -> String {
-  let quoted = text
-    .lines()
-    .map(|line| format!("> {line}"))
-    .collect::<Vec<_>>()
-    .join("\n");
-  let prompt = format!("{quoted}\n\n");
-  let text_json = serde_json::to_string(&prompt).unwrap_or_else(|_| "\"\"".to_string());
-  format!(
-    r#"
-(function () {{
-  const text = {text_json};
-  let attempts = 0;
-  function apply() {{
-    const candidates = [...document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]')]
-      .filter((element) => {{
-        const rect = element.getBoundingClientRect();
-        const style = getComputedStyle(element);
-        return rect.width > 20 && rect.height > 10 && style.visibility !== 'hidden' && style.display !== 'none';
-      }});
-    const target = candidates[candidates.length - 1];
-    if (!target) {{
-      if (attempts++ < 12) setTimeout(apply, 250);
-      return;
-    }}
-    target.focus();
-    if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {{
-      const prototype = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
-      const next = (target.value ? target.value + '\n\n' : '') + text;
-      if (setter) setter.call(target, next);
-      else target.value = next;
-      if (target instanceof HTMLTextAreaElement) target.setSelectionRange(next.length, next.length);
-      target.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: text }}));
-    }} else {{
-      const selection = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(target);
-      range.collapse(false);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      const before = target.innerText;
-      document.execCommand('insertText', false, text);
-      if (target.innerText === before) {{
-        target.innerText = before + text;
-        const end = document.createRange();
-        end.selectNodeContents(target);
-        end.collapse(false);
-        selection.removeAllRanges();
-        selection.addRange(end);
-      }}
-      target.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: text }}));
-    }}
-    target.scrollIntoView({{ block: 'nearest' }});
-    return 'inserted';
-  }}
-  return apply();
-}})();
-"#
-  )
-}
-
 #[tauri::command]
 pub fn browser_quote(app: AppHandle, site: String, text: String) -> Result<(), String> {
   let site = normalize_site(&site)?;
@@ -579,7 +593,7 @@ pub fn browser_quote(app: AppHandle, site: String, text: String) -> Result<(), S
       .get(&site)
       .ok_or_else(|| "No website tab is active.".to_string())?;
     view
-      .eval(insert_quote_script(&text))
+      .eval(insert_quote_script(&text, false))
       .map_err(|error| error.to_string())
   })
 }
@@ -590,10 +604,7 @@ pub fn browser_search_wikipedia(app: AppHandle, text: String) -> Result<(), Stri
   if text.is_empty() || text.len() > 20_000 {
     return Err("The selected text is empty or too large.".into());
   }
-  let mut target =
-    url::Url::parse("https://en.wikipedia.org/w/index.php").map_err(|error| error.to_string())?;
-  target.query_pairs_mut().append_pair("search", text);
-  let url = target.to_string();
+  let url = wikipedia_search_url(text)?;
   with_host(|host| {
     let _ = &app;
     host.show(SITE_WIKIPEDIA, Some(&url))
@@ -757,19 +768,31 @@ mod tests {
   use super::*;
 
   #[test]
-  fn accepts_only_web_browser_addresses() {
-    assert!(normalize_url("https://chatgpt.com/").is_ok());
-    assert!(normalize_url("http://localhost:3000").is_ok());
-    assert!(normalize_url("file:///etc/passwd").is_err());
-    assert!(normalize_url("javascript:alert(1)").is_err());
-    assert!(normalize_url("").is_err());
-  }
+  fn tracks_per_site_back_and_forward_history() {
+    let mut history = SiteHistory::new("https://chatgpt.com/");
+    assert!(!history.can_go_back());
+    assert!(!history.can_go_forward());
 
-  #[test]
-  fn validates_site_names_and_zoom() {
-    assert_eq!(normalize_site("wikipedia").unwrap(), "wikipedia");
-    assert!(normalize_site("other").is_err());
-    assert_eq!(clamp_zoom(0.01), MIN_ZOOM);
-    assert_eq!(clamp_zoom(f64::NAN), 1.0);
+    history.record("https://chatgpt.com/c/1");
+    assert!(history.can_go_back());
+    assert!(!history.can_go_forward());
+
+    assert!(history.request_back());
+    assert!(!history.can_go_back());
+    assert!(history.can_go_forward());
+    history.record("https://chatgpt.com/");
+    assert!(!history.can_go_back());
+    assert!(history.can_go_forward());
+
+    assert!(history.request_forward());
+    history.record("https://chatgpt.com/c/1");
+    assert!(history.can_go_back());
+    assert!(!history.can_go_forward());
+
+    assert!(history.request_back());
+    history.record("https://chatgpt.com/");
+    history.record("https://chatgpt.com/c/2");
+    assert!(history.can_go_back());
+    assert!(!history.can_go_forward());
   }
 }

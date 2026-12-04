@@ -1,3 +1,8 @@
+use crate::browser_common::{
+  browser_log, clamp_zoom, insert_quote_script, is_allowed_navigation, is_allowed_url,
+  normalize_site, normalize_url, site_home, wikipedia_search_url, BrowserState, BROWSER_EVENT,
+  DEFAULT_URL, MAX_ZOOM, MIN_ZOOM, SITE_WIKIPEDIA,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -5,7 +10,6 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use javascriptcore::ValueExt;
-use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_opener::OpenerExt;
@@ -17,51 +21,14 @@ use webkit2gtk::{
   WebsiteDataManagerExt, WindowPropertiesExt,
 };
 
-pub const BROWSER_EVENT: &str = "papyri://browser";
-pub const DEFAULT_URL: &str = "https://chatgpt.com/";
-
-pub const SITE_CHATGPT: &str = "chatgpt";
-pub const SITE_WIKIPEDIA: &str = "wikipedia";
-pub const SITE_GEMINI: &str = "gemini";
-
-fn site_home(site: &str) -> Option<&'static str> {
-  match site {
-    SITE_CHATGPT => Some("https://chatgpt.com/"),
-    SITE_WIKIPEDIA => Some("https://en.wikipedia.org/wiki/Main_Page"),
-    SITE_GEMINI => Some("https://gemini.google.com/"),
-    _ => None,
-  }
-}
-
-fn normalize_site(site: &str) -> Result<String, String> {
-  let site = site.trim();
-  if site_home(site).is_some() {
-    Ok(site.to_string())
-  } else {
-    Err(format!("Unknown browser site: {site}"))
-  }
-}
-
-const BROWSER_MIN_ZOOM: f64 = 0.25;
-const BROWSER_MAX_ZOOM: f64 = 5.0;
 const BROWSER_ZOOM_STEP: f64 = 0.1;
 
-fn clamp_browser_zoom(zoom: f64) -> f64 {
-  zoom.clamp(BROWSER_MIN_ZOOM, BROWSER_MAX_ZOOM)
-}
-
 fn browser_zoom_percent(zoom: f64) -> i32 {
-  (clamp_browser_zoom(zoom) * 100.0).round() as i32
+  (clamp_zoom(zoom) * 100.0).round() as i32
 }
 
 fn set_browser_zoom(view: &WebView, zoom: f64) {
-  view.set_zoom_level(clamp_browser_zoom(zoom));
-}
-
-fn browser_log(message: impl AsRef<str>) {
-  if cfg!(debug_assertions) {
-    eprintln!("[browser] {}", message.as_ref());
-  }
+  view.set_zoom_level(clamp_zoom(zoom));
 }
 
 fn configure_browser_view(view: &WebView) {
@@ -120,19 +87,6 @@ struct BrowserHost {
   visible: bool,
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BrowserState {
-  site: String,
-  url: String,
-  title: String,
-  loading: bool,
-  can_go_back: bool,
-  can_go_forward: bool,
-  zoom: f64,
-  error: Option<String>,
-}
-
 thread_local! {
   static BROWSER: RefCell<Option<BrowserHost>> = const { RefCell::new(None) };
   static POPUPS: RefCell<Vec<gtk::Window>> = const { RefCell::new(Vec::new()) };
@@ -165,29 +119,6 @@ fn emit_state(
     error,
   };
   let _ = app.emit(BROWSER_EVENT, state);
-}
-
-fn is_allowed_url(url: &str) -> bool {
-  let trimmed = url.trim();
-  let scheme = trimmed.to_ascii_lowercase();
-  !trimmed.is_empty()
-    && ["https://", "http://", "about:blank"]
-      .iter()
-      .any(|prefix| scheme.starts_with(prefix))
-}
-
-/// Page-initiated routes may also use WebKit's in-memory schemes. Local files
-/// and application schemes stay blocked.
-fn is_allowed_navigation(url: &str) -> bool {
-  is_allowed_url(url) || url.starts_with("blob:") || url.starts_with("data:")
-}
-
-fn normalize_url(url: &str) -> Result<String, String> {
-  let trimmed = url.trim();
-  if !is_allowed_url(trimmed) {
-    return Err("Only HTTP and HTTPS addresses are supported in the browser panel.".into());
-  }
-  Ok(trimmed.to_string())
 }
 
 fn open_external(app: &AppHandle, uri: &str) {
@@ -238,6 +169,7 @@ fn attach_navigation_policy(view: &WebView) {
     if uri.starts_with("mailto:") || uri.starts_with("tel:") {
       let _ = gtk::show_uri_on_window(None::<&gtk::Window>, &uri, 0);
     }
+    decision.ignore();
     true
   });
 }
@@ -467,8 +399,8 @@ fn create_popup(parent: &gtk::Window, context: &WebContext) -> (gtk::Window, Web
   view.connect_notify_local(Some("zoom-level"), move |view, _| {
     let zoom = view.zoom_level();
     zoom_label_state.set_label(&format!("{}%", browser_zoom_percent(zoom)));
-    zoom_out_state.set_sensitive(zoom > BROWSER_MIN_ZOOM + 0.001);
-    zoom_in_state.set_sensitive(zoom < BROWSER_MAX_ZOOM - 0.001);
+    zoom_out_state.set_sensitive(zoom > MIN_ZOOM + 0.001);
+    zoom_in_state.set_sensitive(zoom < MAX_ZOOM - 0.001);
   });
 
   let address_view = view.clone();
@@ -684,66 +616,7 @@ pub async fn browser_dom(app: AppHandle, action: String, params: Value) -> Resul
 }
 
 fn insert_quote(view: &WebView, text: &str) {
-  let quoted = text
-    .lines()
-    .map(|line| format!("> {line}"))
-    .collect::<Vec<_>>()
-    .join("\n");
-  let prompt = format!("{quoted}\n\n");
-  let text_json = serde_json::to_string(&prompt).unwrap_or_else(|_| "\"\"".to_string());
-  let script = format!(
-    r#"
-(function () {{
-  const text = {text_json};
-  let attempts = 0;
-  function apply() {{
-    const candidates = [...document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]')]
-      .filter((element) => {{
-        const rect = element.getBoundingClientRect();
-        const style = getComputedStyle(element);
-        return rect.width > 20 && rect.height > 10 && style.visibility !== 'hidden' && style.display !== 'none';
-      }});
-    const target = candidates[candidates.length - 1];
-    if (!target) {{
-      if (attempts++ < 12) setTimeout(apply, 250);
-      return;
-    }}
-    target.focus();
-    if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {{
-      const prototype = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
-      const next = (target.value ? target.value + '\n\n' : '') + text;
-      if (setter) setter.call(target, next);
-      else target.value = next;
-      if (target instanceof HTMLTextAreaElement) target.setSelectionRange(next.length, next.length);
-      target.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: text }}));
-    }} else {{
-      const selection = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(target);
-      range.collapse(false);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      const before = target.innerText;
-      document.execCommand('insertText', false, text);
-      if (target.innerText === before) {{
-        target.innerText = before + text;
-        const end = document.createRange();
-        end.selectNodeContents(target);
-        end.collapse(false);
-        selection.removeAllRanges();
-        selection.addRange(end);
-      }}
-      target.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: text }}));
-    }}
-    target.scrollIntoView({{ block: 'nearest' }});
-    console.info('Papyri: inserted quote into composer');
-    return 'inserted';
-  }}
-  return apply();
-}})();
-"#
-  );
+  let script = insert_quote_script(text, true);
   #[allow(deprecated)]
   view.run_javascript(
     &script,
@@ -937,8 +810,7 @@ impl BrowserHost {
   }
 
   fn search_wikipedia(&mut self, text: &str) -> Result<(), String> {
-    let query = glib::uri_escape_string(text, None::<&str>, true);
-    let url = format!("https://en.wikipedia.org/w/index.php?search={query}");
+    let url = wikipedia_search_url(text)?;
     self.show(SITE_WIKIPEDIA, Some(&url))
   }
 
@@ -1112,7 +984,7 @@ pub fn browser_open_window(app: AppHandle, url: Option<String>) -> Result<(), St
 
 #[tauri::command]
 pub fn browser_set_zoom(app: AppHandle, zoom: f64) {
-  let zoom = clamp_browser_zoom(zoom);
+  let zoom = clamp_zoom(zoom);
   browser_log(format!("zoom: {:.0}%", zoom * 100.0));
   dispatch(&app, move || {
     with_host(|host| host.set_zoom(zoom));

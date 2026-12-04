@@ -1,6 +1,7 @@
 mod bibliography;
 #[cfg(target_os = "linux")]
 mod browser;
+mod browser_common;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod browser_stub;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
