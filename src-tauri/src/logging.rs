@@ -97,6 +97,17 @@ pub fn spawn_detached(program: &std::ffi::OsStr, target: &Target) -> Result<Chil
   spawn_detached_command(Command::new(program), target)
 }
 
+pub fn spawn_detached_with_env(
+  program: &std::ffi::OsStr,
+  target: &Target,
+  key: &str,
+  value: &std::ffi::OsStr,
+) -> Result<Child, String> {
+  let mut command = Command::new(program);
+  command.env(key, value);
+  spawn_detached_command(command, target)
+}
+
 fn spawn_detached_command(mut command: Command, target: &Target) -> Result<Child, String> {
   command.stdin(Stdio::null()).env("PAPYRI_GUI_PROCESS", "1");
   match target {

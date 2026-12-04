@@ -1162,8 +1162,12 @@ fn forward_path(path: &Path) -> Result<(), CliError> {
 
 fn launch(path: &Path) -> Result<(), String> {
   let path = absolute_path(path)?;
-  std::env::set_var("PAPYRI_INITIAL_PATH", &path);
-  logging::spawn_detached(&program_path()?, &LogTarget::File(logging::default_file()))?;
+  logging::spawn_detached_with_env(
+    &program_path()?,
+    &LogTarget::File(logging::default_file()),
+    "PAPYRI_INITIAL_PATH",
+    path.as_os_str(),
+  )?;
   Ok(())
 }
 
