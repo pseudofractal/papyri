@@ -19,7 +19,14 @@ describe('platform paths', () => {
     expect(normalize('C:/Users/me/../me2')).toBe('C:/Users/me2');
     expect(normalize('D:\\papers\\notes.md')).toBe('D:/papers/notes.md');
     expect(dirname('C:/papers/notes.md')).toBe('C:/papers');
+    expect(dirname('C:/notes.md')).toBe('C:/');
+    expect(dirname('C:/')).toBe('C:/');
+    expect(dirname('//server/share/notes.md')).toBe('//server/share');
+    expect(dirname('//server/share')).toBe('//server/share');
     expect(basename('C:/papers/notes.md')).toBe('notes.md');
+    expect(basename('C:/notes.md')).toBe('notes.md');
+    expect(basename('C:/')).toBe('C:/');
+    expect(isRootPath(dirname('C:/notes.md'))).toBe(true);
     expect(isAbsolutePath('C:/papers')).toBe(true);
     expect(isAbsolutePath('papers')).toBe(false);
     expect(isRootPath('C:/')).toBe(true);

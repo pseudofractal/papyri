@@ -29,8 +29,18 @@ export function normalize(path: string): string {
   if (drive) return `${drive}/${segments.join('/')}`;
   return '/' + segments.join('/');
 }
-export const dirname = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
-export const basename = (path: string) => path.split('/').pop() || '/';
+export function dirname(path: string): string {
+  if (/^[A-Za-z]:\/?$/.test(path)) return `${path.slice(0, 2)}/`;
+  if (/^\/\/[^/]+\/[^/]+\/?$/.test(path)) return path.replace(/\/+$/, '');
+  const slash = path.lastIndexOf('/');
+  if (slash <= 0) return '/';
+  if (slash === 2 && /^[A-Za-z]:/.test(path)) return path.slice(0, 3);
+  return path.slice(0, slash);
+}
+export function basename(path: string): string {
+  if (/^[A-Za-z]:\/?$/.test(path)) return `${path.slice(0, 2)}/`;
+  return path.split('/').pop() || '/';
+}
 function homeDirectory(): string {
   return typeof window === 'undefined'
     ? ''

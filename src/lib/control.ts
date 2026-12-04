@@ -1,7 +1,7 @@
 import type { Preferences } from './types';
 import type { BrowserState } from './browser';
 import type { RightTab } from './sites';
-import { dirname, isMarkdown, isTypst, normalize } from './paths';
+import { dirname, isMarkdown, isRootPath, isTypst, normalize } from './paths';
 import {
   MAX_ATTACHMENT_DOCUMENTS,
   MAX_ATTACHMENT_PATHS,
@@ -1005,7 +1005,7 @@ export function typstPathAllowed(root: string, path: string): boolean {
   if (!isTypst(path)) return false;
   if (path === root) return true;
   const directory = dirname(root);
-  if (directory === '/') return false;
+  if (isRootPath(directory)) return false;
   return path.startsWith(`${directory}/`);
 }
 
@@ -1091,7 +1091,7 @@ export function validateAttachmentTarget(
     if (!typstPathAllowed(path, attachedPath))
       throw new Error(`Typst attachments must stay under the main document's directory.`);
   }
-  if (dirname(path) === '/')
+  if (isRootPath(dirname(path)))
     throw new ControlActionError(
       'attachment-path',
       'Typst attachments cannot use the filesystem root as their project directory.',

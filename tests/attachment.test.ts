@@ -49,6 +49,8 @@ describe('attachment decisions', () => {
     expect(typstPathAllowed('/papers/main.typ', '/other/part.typ')).toBe(false);
     expect(typstPathAllowed('/papers/main.typ', '/papers/notes.md')).toBe(false);
     expect(typstPathAllowed('/main.typ', '/chapter.typ')).toBe(false);
+    expect(typstPathAllowed('C:/main.typ', 'C:/chapter.typ')).toBe(false);
+    expect(typstPathAllowed('C:/papers/main.typ', 'C:/papers/chapter.typ')).toBe(true);
   });
 
   it('covers attached files and their parent directories only', () => {
