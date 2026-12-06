@@ -30,7 +30,7 @@ it('searches nested documents, skips symbolic links and reports inaccessible fol
   const progress = vi.fn();
   await scanDocuments(source, '/root', new AbortController().signal, progress);
   expect(progress).toHaveBeenLastCalledWith({
-    paths: ['/root/a.md', '/root/notes/paper.tex'],
+    paths: ['/root/a.md', '/root/asset.png', '/root/notes/paper.tex'],
     inaccessible: 1,
     truncated: false,
   });

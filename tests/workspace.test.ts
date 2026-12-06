@@ -499,7 +499,7 @@ it('opens PDF and Typst tabs, refreshes binary previews, and retains them on com
   expect(workspace.activeTab?.error).toContain('Last preview retained');
   expect(workspace.activeTab?.bytes).toEqual(Uint8Array.of(4, 5));
   await workspace.open('/unsupported.txt');
-  expect(workspace.error).toContain('Markdown, PDF, Typst, or LaTeX');
+  expect(workspace.error).toContain('Markdown, PDF, image, Typst, or LaTeX');
   expect(workspace.active).toBe('/paper.typ');
 });
 
