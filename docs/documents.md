@@ -1,4 +1,4 @@
-# PDF, Typst and LaTeX documents
+# PDF, image, Typst and LaTeX documents
 
 Open `.pdf` or `.typ` files with `papyri path/to/document`, the file picker, the explorer, or a link from another document. They share tabs, split view, keyboard shortcuts, and live refresh with Markdown. The viewer remains read-only. A Typst preview compiles into memory and never writes a PDF beside the source.
 
@@ -45,5 +45,9 @@ In the desktop app, when a LaTeX or Typst document is open, the **Log** button a
 The GitHub Pages-compatible build supports PDFs selected by the user or present in a granted folder. Selected-file imports are snapshots; granted folders can be polled where the browser supports that API. Local links cannot reach outside the selected files or granted folder. The renderer assets are local to the deployment; the site must first load, and an offline restart is not guaranteed without an installed service worker.
 
 Typst and LaTeX compilation require the installed desktop app. The browser shows source with syntax highlighting; an exported PDF can be viewed there. A browser compiler was considered, but would add another compiler/WASM and font distribution, plus a separate filesystem/import implementation. The first implementation uses the official compiler and shares PDF rendering across both modes. For source files longer than 100,000 characters, highlighting is disabled to keep the preview responsive.
+
+## Images
+
+Papyri previews PNG, APNG, JPEG, GIF, WebP, AVIF, BMP, ICO, and SVG files from the explorer, the file picker, the command palette, or a split pane. Previews are read-only. They fit the pane by default, the header toggles actual size, and it shows pixel dimensions and file size. Images render in an isolated frame with no scripts and no network access, so an SVG cannot run code or load remote resources. Formats the webview cannot decode, such as TIFF or HEIC, show a message instead of being converted. The same reader serves images embedded in Markdown, with a 64 MiB limit per file.
 
 Upstream integration references: [PDF.js examples](https://mozilla.github.io/pdf.js/examples/), [PDF.js API](https://mozilla.github.io/pdf.js/api/draft/), [Typst](https://github.com/typst/typst).

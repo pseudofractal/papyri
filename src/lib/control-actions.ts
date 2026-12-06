@@ -306,7 +306,8 @@ export function createControlActions(context: ControlContext): ControlActions {
         context.rememberFolder(target);
         return context.state();
       }
-      if (!isDocument(target)) throw new Error('Open a Markdown, PDF, Typst, or LaTeX document.');
+      if (!isDocument(target))
+        throw new Error('Open a Markdown, PDF, image, Typst, or LaTeX document.');
       if (options.pane === 'secondary' && workspace.active) {
         if (options.anchor) throw new Error('Anchors are only supported in the main pane.');
         await workspace.openSecondary(target);

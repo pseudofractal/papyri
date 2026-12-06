@@ -1,4 +1,4 @@
-import { isBibliography, isLatex, isMarkdown, isTypst } from './paths';
+import { isBibliography, isImage, isLatex, isMarkdown, isTypst } from './paths';
 import {
   emptyAttachment,
   CONTROL_FEATURES,
@@ -49,6 +49,7 @@ export interface ControlStateInput {
 }
 
 function documentKind(tab: Tab): ControlTab['kind'] {
+  if (isImage(tab.path)) return 'image';
   if (tab.bytes) return 'pdf';
   if (isTypst(tab.path)) return 'typst-source';
   if (isLatex(tab.path)) return 'latex-source';

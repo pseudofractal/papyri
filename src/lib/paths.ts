@@ -5,8 +5,33 @@ export const isTypst = (path: string) => /\.typ$/i.test(path);
 export const isLatex = (path: string) => /\.tex$/i.test(path);
 export const isBibliography = (path: string) =>
   /\.(bib|bibtex|ris|nbib|enw|csljson|json)$/i.test(path);
+/** Image formats the webview decodes. Keep in sync with `IMAGE_EXTENSIONS` in `src-tauri/src/files.rs`. */
+export const isImage = (path: string) =>
+  /\.(png|apng|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(path);
+const imageMimeTypes: Record<string, string> = {
+  png: 'image/png',
+  apng: 'image/apng',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+};
+/** MIME type for an image path, so SVG and other formats decode from their own type. */
+export const imageMimeType = (path: string) =>
+  imageMimeTypes[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
+/** Files that are previewed as-is and never opened in the source editor. */
+export const isBinaryPreview = (path: string) => isPdf(path) || isImage(path);
 export const isDocument = (path: string) =>
-  isMarkdown(path) || isPdf(path) || isTypst(path) || isLatex(path) || isBibliography(path);
+  isMarkdown(path) ||
+  isPdf(path) ||
+  isImage(path) ||
+  isTypst(path) ||
+  isLatex(path) ||
+  isBibliography(path);
 export function isAbsolutePath(path: string): boolean {
   return path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path);
 }

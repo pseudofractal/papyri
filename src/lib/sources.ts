@@ -5,20 +5,27 @@ import {
   basename,
   isMarkdown,
   isPdf,
+  isImage,
   isTypst,
   isLatex,
 } from './paths';
 import type { Source, Entry, FileData, Preferences } from './types';
 import { platform } from './platform';
 import { invokeHost } from './native';
-import { MAX_DOCUMENT_BYTES, MAX_PDF_BYTES } from './limits';
-const MAX_ASSET_BYTES = 16 * 1024 * 1024;
+import { MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES, MAX_PDF_BYTES } from './limits';
+const MAX_ASSET_BYTES = MAX_IMAGE_BYTES;
 function decode(bytes: Uint8Array): string {
   if (bytes.length > MAX_DOCUMENT_BYTES)
     throw new Error('This document exceeds the 8 MiB preview limit.');
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 async function readBrowserDocument(file: File): Promise<FileData> {
+  if (isImage(file.name)) {
+    if (file.size > MAX_IMAGE_BYTES)
+      throw new Error('This image exceeds the 64 MiB preview limit.');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return { text: '', bytes, stamp: `${file.lastModified}:${file.size}` };
+  }
   if (isPdf(file.name)) {
     if (file.size > MAX_PDF_BYTES) throw new Error('This PDF exceeds the 64 MiB preview limit.');
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -69,7 +76,7 @@ export function importedSource(files: File[]): Source {
     },
     async asset(path) {
       const file = get(path);
-      if (file.size > MAX_ASSET_BYTES) throw new Error('Asset exceeds 16 MiB.');
+      if (file.size > MAX_ASSET_BYTES) throw new Error('Asset exceeds 64 MiB.');
       return new Uint8Array(await file.arrayBuffer());
     },
   };
@@ -135,6 +142,11 @@ export async function desktopSource(getPreferences: () => Preferences): Promise<
           expectedStamp: expected.stamp,
         }),
       async read(path) {
+        if (isImage(path)) {
+          const stamp = await invokeHost<string>('document_stamp', { path });
+          const bytes = new Uint8Array(await invokeHost<ArrayBuffer>('read_asset', { path }));
+          return { text: '', bytes, stamp };
+        }
         if (!isPdf(path) && !isTypst(path) && !isLatex(path))
           return invokeHost<FileData>('read_document', { path });
         const { engine, compilerPath, key } = compilerSettings(path, getPreferences());
@@ -164,7 +176,7 @@ export async function desktopSource(getPreferences: () => Preferences): Promise<
           };
         }
       },
-      asset: async (path) => new Uint8Array(await invokeHost<number[]>('read_asset', { path })),
+      asset: async (path) => new Uint8Array(await invokeHost<ArrayBuffer>('read_asset', { path })),
     },
   };
 }
@@ -247,7 +259,7 @@ export async function browserDirectory(): Promise<Source> {
     },
     async asset(path) {
       const value = await file(path);
-      if (value.size > MAX_ASSET_BYTES) throw new Error('Asset exceeds 16 MiB.');
+      if (value.size > MAX_ASSET_BYTES) throw new Error('Asset exceeds 64 MiB.');
       return new Uint8Array(await value.arrayBuffer());
     },
   };

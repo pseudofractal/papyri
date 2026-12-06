@@ -252,7 +252,7 @@ export interface ControlState {
 
 export interface ControlTab {
   path: string;
-  kind: 'markdown' | 'pdf' | 'typst-source' | 'latex-source' | 'bibliography';
+  kind: 'markdown' | 'pdf' | 'image' | 'typst-source' | 'latex-source' | 'bibliography';
   active: boolean;
   secondary: boolean;
   scroll: number;

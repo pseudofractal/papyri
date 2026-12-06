@@ -163,6 +163,51 @@ export async function buildMathPreviewFrame(
   `;
   return `<!doctype html><html lang="en" data-theme="${theme}" style="color-scheme:${theme === 'latte' ? 'light' : 'dark'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${css.replace(/<\/style/gi, '<\\/style')}${frameCss}</style></head><body><div id="math" class="inline"></div><script id="payload" type="application/json">${payload}</script><script nonce="${nonce}">${frameScript.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
 }
+/**
+ * Isolated opaque-origin frame for image previews. Bytes arrive by postMessage and are shown
+ * through a blob URL created inside the frame. Scripts cannot run from `<img>`, including SVG,
+ * and `img-src blob:` is the only image source the frame permits.
+ */
+export function buildImagePreviewFrame(theme: 'mocha' | 'latte', channel: string): string {
+  const nonce = frameNonce();
+  const policy =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none';";
+  const payload = JSON.stringify({ channel, theme }).replace(/</g, '\\u003c');
+  const frameCss = `
+    :root { --surface: #1e1e2e; }
+    :root[data-theme='latte'] { --surface: #eff1f5; }
+    html, body { margin: 0; height: 100%; background: var(--surface); overflow: hidden; }
+    #stage { box-sizing: border-box; height: 100%; overflow: auto; display: flex; padding: 16px; }
+    #stage img { display: block; margin: auto; max-width: 100%; max-height: 100%; }
+    #stage.actual img { max-width: none; max-height: none; }
+  `;
+  const frameScript = `
+    (() => {
+      const init = JSON.parse(document.getElementById('payload').textContent);
+      const channel = init.channel;
+      const stage = document.getElementById('stage');
+      const image = document.getElementById('image');
+      let objectUrl = '';
+      const showImage = (bytes, mime) => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        image.src = objectUrl;
+      };
+      window.addEventListener('message', (event) => {
+        const message = event.data;
+        if (!message || message.channel !== channel) return;
+        if (message.type === 'image') showImage(message.bytes, message.mime);
+        if (message.type === 'display') stage.classList.toggle('actual', Boolean(message.actualSize));
+      });
+      image.addEventListener('load', () => {
+        parent.postMessage({ channel, type: 'info', width: image.naturalWidth, height: image.naturalHeight }, '*');
+      });
+      image.addEventListener('error', () => parent.postMessage({ channel, type: 'error' }, '*'));
+      parent.postMessage({ channel, type: 'ready' }, '*');
+    })();
+  `;
+  return `<!doctype html><html lang="en" data-theme="${theme}" style="color-scheme:${theme === 'latte' ? 'light' : 'dark'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${frameCss}</style></head><body><div id="stage"><img id="image" alt=""></div><script id="payload" type="application/json">${payload}</script><script nonce="${nonce}">${frameScript.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
+}
 function frameNonce(): string {
   const native = '__TAURI_INTERNALS__' in window;
   const candidate =

@@ -55,6 +55,7 @@
     basename,
     dirname,
     displayPath,
+    isImage,
     isLatex,
     isMarkdown,
     isPdf,
@@ -160,6 +161,7 @@
   function fileKind(path: string) {
     if (isMarkdown(path)) return 'Markdown';
     if (isPdf(path)) return 'PDF';
+    if (isImage(path)) return 'Image';
     if (isTypst(path)) return 'Typst';
     if (isLatex(path)) return 'LaTeX';
     const extension = path.split('.').pop();

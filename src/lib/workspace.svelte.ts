@@ -93,7 +93,7 @@ export class Workspace {
   async open(path: string, anchor = '', sourceOnly = false) {
     path = normalize(path);
     if (!isDocument(path)) {
-      this.error = 'Open a Markdown, PDF, Typst, or LaTeX document.';
+      this.error = 'Open a Markdown, PDF, image, Typst, or LaTeX document.';
       return;
     }
     const request = ++this.navigation;
@@ -163,7 +163,7 @@ export class Workspace {
   async openSecondary(path: string) {
     path = normalize(path);
     if (!isDocument(path)) {
-      this.error = 'Open a Markdown, PDF, Typst, or LaTeX document.';
+      this.error = 'Open a Markdown, PDF, image, Typst, or LaTeX document.';
       return;
     }
     if (!this.tabs.some((tab) => tab.path === path)) {

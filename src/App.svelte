@@ -70,6 +70,7 @@
   import { listDirectory } from './lib/directories';
   import Preview from './components/Preview.svelte';
   import BibliographyView from './components/BibliographyView.svelte';
+  import ImagePreview from './components/ImagePreview.svelte';
   import LatexLivePreview from './components/LatexLivePreview.svelte';
   import { EditorDraft } from './lib/editor-draft';
   import { loadLatexProject, type LatexProjectMetadata } from './lib/latex-project';
@@ -116,9 +117,10 @@
   import {
     basename,
     dirname,
+    isBinaryPreview,
     isDocument,
+    isImage,
     isMarkdown,
-    isPdf,
     isTypst,
     isLatex,
     isBibliography,
@@ -570,7 +572,14 @@
   async function openEditor() {
     const source = workspace.source;
     const path = workspace.active;
-    if (!source || !path || isPdf(path) || isBibliography(path) || !source.write || editorBusy)
+    if (
+      !source ||
+      !path ||
+      isBinaryPreview(path) ||
+      isBibliography(path) ||
+      !source.write ||
+      editorBusy
+    )
       return;
     if (attachedPath(path)) {
       editorError = 'This document is attached to an external editor. Detach to edit it here.';
@@ -786,7 +795,10 @@
     resolveWorkspaceReady = resolve;
   });
   const uiScale = $derived(preferences.uiZoom / 100);
-  const pagedDocument = $derived(!!workspace.activeTab?.bytes);
+  // Compiled Typst and LaTeX output is paged too; only images are excluded.
+  const pagedDocument = $derived(
+    !!workspace.activeTab?.bytes && !isImage(workspace.activeTab.path),
+  );
   const layoutWidth = $derived(viewportWidth / uiScale);
   const MIN_DOCUMENT_WIDTH = 420;
   const MIN_HEADER_BRAND_WIDTH = 320;
@@ -1957,7 +1969,7 @@
         });
       if (
         !menu.target.directory &&
-        !isPdf(path) &&
+        !isBinaryPreview(path) &&
         (workspace.source?.readText || menu.target.document)
       )
         add('Copy file contents', () => void copyExplorerContents(path));
@@ -2733,7 +2745,7 @@
     const state = editorVisible ? sourceEditor?.getState() : null;
     const attached = attachedPath(workspace.active);
     return {
-      available: !!workspace.source?.write && !isPdf(workspace.active) && !attached,
+      available: !!workspace.source?.write && !isBinaryPreview(workspace.active) && !attached,
       open: editorVisible,
       path: editorDraft?.path ?? (workspace.active || null),
       language: editorLanguage,
@@ -2788,7 +2800,7 @@
   async function openEditorForControl() {
     const source = workspace.source;
     const path = workspace.active;
-    if (!source || !path || isPdf(path))
+    if (!source || !path || isBinaryPreview(path))
       throw new Error('Open a Markdown, Typst, or LaTeX document first.');
     if (attachedPath(path))
       throw new Error(
@@ -2834,7 +2846,7 @@
     if (editorDraft)
       return { path: editorDraft.path, text: editorDraft.text, dirty: editorDraft.dirty };
     const tab = workspace.activeTab;
-    if (!tab || isPdf(tab.path)) throw new Error('Open a source document first.');
+    if (!tab || isBinaryPreview(tab.path)) throw new Error('Open a source document first.');
     if (!tab.bytes) return { path: tab.path, text: tab.text, dirty: false };
     if (tab && workspace.source?.readSource) {
       const file = await workspace.source.readSource(tab.path);
@@ -3584,7 +3596,7 @@
               : editorVisible
                 ? 'Show preview'
                 : 'Edit source'}
-            disabled={isPdf(workspace.active) ||
+            disabled={isBinaryPreview(workspace.active) ||
               !workspace.source?.write ||
               editorBusy ||
               attachedPath(workspace.active)}
@@ -4047,6 +4059,11 @@
                     </div>
                   {/if}
                 </div>
+              {:else if isImage(workspace.active)}
+                {#key workspace.active}<ImagePreview
+                    tab={workspace.activeTab}
+                    theme={preferences.theme}
+                  />{/key}
               {:else if isBibliography(workspace.active)}
                 {#key workspace.active}<BibliographyView
                     path={workspace.active}
@@ -4125,31 +4142,35 @@
                   {#if workspace.secondaryTab.error}<div class="error-banner" role="alert">
                       {displayPathMessage(workspace.secondaryTab.error)}
                     </div>{/if}
-                  <Preview
-                    bind:this={secondaryPreview}
-                    tab={workspace.secondaryTab}
-                    scrollPosition={workspace.secondaryPosition}
-                    source={workspace.source}
-                    {preferences}
-                    trusted={false}
-                    {query}
-                    anchor={null}
-                    onlink={(href) => follow(href, workspace.secondaryTab!.path)}
-                    oncommand={viewCommand}
-                    onscroll={(path, y) => workspace.setSecondaryScroll(path, y)}
-                    onrendererror={(path, error) => void workspace.showSource(path, error)}
-                    buildView={false}
-                    ondismiss={dismiss}
-                    onheadings={() => {}}
-                    onselection={openSelectionMenu}
-                    onselectioncopy={(info) =>
-                      void copyPreviewSelection(info.kind, info.text, info.source)}
-                  />
+                  {#if isImage(workspace.secondaryTab.path)}
+                    <ImagePreview tab={workspace.secondaryTab} theme={preferences.theme} />
+                  {:else}
+                    <Preview
+                      bind:this={secondaryPreview}
+                      tab={workspace.secondaryTab}
+                      scrollPosition={workspace.secondaryPosition}
+                      source={workspace.source}
+                      {preferences}
+                      trusted={false}
+                      {query}
+                      anchor={null}
+                      onlink={(href) => follow(href, workspace.secondaryTab!.path)}
+                      oncommand={viewCommand}
+                      onscroll={(path, y) => workspace.setSecondaryScroll(path, y)}
+                      onrendererror={(path, error) => void workspace.showSource(path, error)}
+                      buildView={false}
+                      ondismiss={dismiss}
+                      onheadings={() => {}}
+                      onselection={openSelectionMenu}
+                      onselectioncopy={(info) =>
+                        void copyPreviewSelection(info.kind, info.text, info.source)}
+                    />
+                  {/if}
                 </div>{/if}
             {:else}<div class="empty-state">
                 <span class="empty-icon" aria-hidden="true"><span class="app-logo"></span></span>
                 <h1>No document open</h1>
-                <p>Open a Markdown, PDF, Typst, or LaTeX document, or choose a folder.</p>
+                <p>Open a Markdown, PDF, image, Typst, or LaTeX document, or choose a folder.</p>
                 <button class="btn btn-primary" onclick={chooseFile}
                   ><FileText size={17} />Open a document</button
                 ><button class="btn btn-ghost btn-sm" onclick={chooseFolder}>Browse a folder</button
@@ -4214,7 +4235,9 @@
           ><span class="status-separator" aria-hidden="true">·</span><span
             >{documentStats.pages
               ? `PDF · page ${pdfPage.page} / ${documentStats.pages}`
-              : 'PDF'}</span
+              : isImage(workspace.active)
+                ? 'Image'
+                : 'PDF'}</span
           >{:else}<span>No document</span>{/if}
       </div>
       <div class="status-controls">
