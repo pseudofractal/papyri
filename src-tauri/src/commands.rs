@@ -250,8 +250,10 @@ pub async fn compile_typst_math(
   blocking(move || typst::compile_math_svg(expression, text_color, configured, document_path)).await
 }
 #[tauri::command]
-pub async fn read_asset(path: String) -> Result<Vec<u8>, String> {
-  blocking(move || files::read_asset(path)).await
+pub async fn read_asset(path: String) -> Result<tauri::ipc::Response, String> {
+  blocking(move || files::read_asset(path))
+    .await
+    .map(tauri::ipc::Response::new)
 }
 #[tauri::command]
 pub async fn document_stamp(path: String) -> Result<String, String> {
@@ -294,6 +296,7 @@ pub async fn pick_path(app: tauri::AppHandle, directory: bool) -> Result<Option<
             "enw", "csljson", "json",
           ],
         )
+        .add_filter("Images", &files::IMAGE_EXTENSIONS)
         .blocking_pick_file()
     };
     result

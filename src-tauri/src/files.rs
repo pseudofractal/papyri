@@ -16,7 +16,11 @@ pub struct InitialPath {
 }
 pub const DOCUMENT_LIMIT: u64 = 8 * 1024 * 1024;
 pub const PDF_LIMIT: u64 = 64 * 1024 * 1024;
-const ASSET_LIMIT: u64 = 16 * 1024 * 1024;
+pub const IMAGE_LIMIT: u64 = 64 * 1024 * 1024;
+/// Image formats the webview decodes. Shared by image previews and Markdown embeds.
+pub const IMAGE_EXTENSIONS: [&str; 10] = [
+  "png", "apng", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg",
+];
 #[derive(Serialize)]
 pub struct Entry {
   name: String,
@@ -374,21 +378,33 @@ fn metadata_stamp(metadata: &fs::Metadata) -> Result<String, String> {
     .as_nanos();
   Ok(format!("{}:{modified}", metadata.len()))
 }
-pub fn read_asset(path: String) -> Result<Vec<u8>, String> {
-  let extension = Path::new(&path)
+pub fn is_image_path(path: &str) -> bool {
+  let extension = Path::new(path)
     .extension()
     .and_then(|e| e.to_str())
     .unwrap_or("")
     .to_lowercase();
-  if !["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"].contains(&extension.as_str()) {
-    return Err(error(&path, "Only image assets may be read"));
+  IMAGE_EXTENSIONS.contains(&extension.as_str())
+}
+pub fn read_asset(path: String) -> Result<Vec<u8>, String> {
+  if !is_image_path(&path) {
+    return Err(error(&path, "Only image files may be read"));
   }
-  bounded_read(&path, ASSET_LIMIT).map(|(bytes, _)| bytes)
+  bounded_read(&path, IMAGE_LIMIT).map(|(bytes, _)| bytes)
 }
 #[cfg(test)]
 mod tests {
   use super::*;
   use std::ffi::OsString;
+  #[test]
+  fn image_paths_are_matched_case_insensitively_by_extension() {
+    assert!(is_image_path("photo.JPEG"));
+    assert!(is_image_path("diagram.svg"));
+    assert!(is_image_path("scan.apng"));
+    assert!(!is_image_path("notes.md"));
+    assert!(!is_image_path("paper.pdf"));
+    assert!(!is_image_path("photo"));
+  }
   #[test]
   fn launch_flags_are_not_treated_as_paths() {
     assert_eq!(
